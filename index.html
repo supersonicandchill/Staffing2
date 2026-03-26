@@ -1,0 +1,2688 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+<title>HHFD Daily Staffing</title>
+<script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+<script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+<script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+</head>
+<body>
+<div id="root"></div>
+<script type="text/babel">
+const { useState, useMemo, useRef, useEffect } = React;
+ 
+// React globals used above
+ 
+// ─── CERT / UNIT / ABSENCE DEFINITIONS ───────────────────────────────────────
+const CERT_DEFS = [
+  { key:"officer",   label:"Officer",   color:"#ef4444" },
+  { key:"operator",  label:"Operator",  color:"#3b82f6" },
+  { key:"tillerman", label:"Tillerman", color:"#22c55e" },
+  { key:"paramedic", label:"Paramedic", color:"#a855f7" },
+  { key:"emt",       label:"EMT",       color:"#f59e0b" },
+];
+const UNIT_DEFS = [
+  { key:"1", label:"Unit 1", color:"#16a34a", bg:"#052e16", border:"#166534", text:"#4ade80" },
+  { key:"2", label:"Unit 2", color:"#2563eb", bg:"#0a1628", border:"#1e3a8a", text:"#60a5fa" },
+  { key:"3", label:"Unit 3", color:"#dc2626", bg:"#2d0a0a", border:"#7f1d1d", text:"#f87171" },
+];
+const ABSENCE_DEFS = [
+  { key:"vacation", label:"Vacation",       color:"#0891b2", icon:"🌴" },
+  { key:"edo",      label:"EDO",            color:"#7c3aed", icon:"📅" },
+  { key:"sick",     label:"Sick",           color:"#dc2626", icon:"🤒" },
+  { key:"edu",      label:"EDU",            color:"#d97706", icon:"📚" },
+  { key:"ltl",      label:"Long Term Leave",color:"#64748b", icon:"🏥" },
+];
+ 
+const unitDef   = k => UNIT_DEFS.find(u=>u.key===k)    || null;
+const absenceDef= k => ABSENCE_DEFS.find(a=>a.key===k) || null;
+const certDef   = k => CERT_DEFS.find(c=>c.key===k)    || null;
+ 
+// Cert hierarchy: paramedic satisfies emt requirement (but not vice versa)
+function meetsReq(emp, requiredCert) {
+  if (!requiredCert) return true;
+  if (emp.certs[requiredCert]) return true;
+  if (requiredCert === "emt" && emp.certs["paramedic"]) return true;
+  return false;
+}
+ 
+const mkE = (id,name,certs,unit=null) => ({ id,name,certs,unit,absence:null });
+ 
+const DEFAULT_ROSTER = [
+  mkE("e1", "Anderson, Jacob",      {officer:false,operator:false,tillerman:true, paramedic:false,emt:true},  "1"),
+  mkE("e2", "Beeghly, Tim",         {officer:true, operator:true, tillerman:true, paramedic:true, emt:false}, "1"),
+  mkE("e3", "Bentz, Ben",           {officer:false,operator:false,tillerman:false,paramedic:false,emt:true},  "2"),
+  mkE("e4", "Busch, Liam",         {officer:false,operator:false,tillerman:true, paramedic:false,emt:true},  "3"),
+  mkE("e5", "Cancino, Daniel",      {officer:true, operator:true, tillerman:true, paramedic:true, emt:false}, "2"),
+  mkE("e6", "Cantrell, Connor",     {officer:false,operator:true, tillerman:true, paramedic:true, emt:false}, "1"),
+  mkE("e7", "Cleaveland, Cole",     {officer:false,operator:false,tillerman:false,paramedic:false,emt:true},  "2"),
+  mkE("e8", "Cook, Damion",         {officer:false,operator:true, tillerman:true, paramedic:false,emt:true},  "3"),
+  mkE("e9", "Culham, Jason",        {officer:true, operator:true, tillerman:true, paramedic:true, emt:false}, "1"),
+  mkE("e10","Dafler, Travis",       {officer:true, operator:true, tillerman:true, paramedic:true, emt:false}, "2"),
+  mkE("e11","Dailey, Teron",        {officer:false,operator:false,tillerman:false,paramedic:false,emt:true},  "3"),
+  mkE("e12","Deere, Brenden",       {officer:true, operator:true, tillerman:true, paramedic:true, emt:false}, "1"),
+  mkE("e13","DeFluri, Neal",        {officer:true, operator:true, tillerman:true, paramedic:true, emt:false}, "2"),
+  mkE("e14","Dersch, Caleb",        {officer:false,operator:true, tillerman:true, paramedic:true, emt:false}, "3"),
+  mkE("e15","Dodge, Abbie",         {officer:false,operator:false,tillerman:false,paramedic:false,emt:true},  "1"),
+  mkE("e16","Fair, Lainie",         {officer:false,operator:true, tillerman:true, paramedic:true, emt:false}, "2"),
+  mkE("e17","Fetter, Andrew",       {officer:true, operator:true, tillerman:true, paramedic:true, emt:false}, "3"),
+  mkE("e18","Finch, Ian",           {officer:false,operator:true, tillerman:true, paramedic:true, emt:false}, "1"),
+  mkE("e19","Fraley, Brandon",      {officer:true, operator:true, tillerman:true, paramedic:true, emt:false}, "2"),
+  mkE("e20","Frech, Sam",           {officer:false,operator:true, tillerman:true, paramedic:true, emt:false}, "3"),
+  mkE("e21","Gallagher, Jeffrey",   {officer:true, operator:true, tillerman:true, paramedic:true, emt:false}, "1"),
+  mkE("e22","Gebhart, Corey",       {officer:true, operator:true, tillerman:true, paramedic:true, emt:false}, "2"),
+  mkE("e23","Goetz, Steve",         {officer:false,operator:true, tillerman:true, paramedic:true, emt:false}, "3"),
+  mkE("e24","Guyer, Tim",           {officer:false,operator:true, tillerman:true, paramedic:true, emt:false}, "1"),
+  mkE("e25","Hadley, James",        {officer:false,operator:true, tillerman:true, paramedic:true, emt:false}, "2"),
+  mkE("e26","Haun, Mark",           {officer:true, operator:true, tillerman:true, paramedic:true, emt:false}, "3"),
+  mkE("e27","Hauser, Joshua",       {officer:false,operator:true, tillerman:true, paramedic:true, emt:false}, "1"),
+  mkE("e28","Hausfeld, Megan",      {officer:false,operator:false,tillerman:false,paramedic:false,emt:true},  "2"),
+  mkE("e29","Jones, Zach",          {officer:false,operator:true, tillerman:true, paramedic:true, emt:false}, "3"),
+  mkE("e30","Kamaka, Nicholas",     {officer:false,operator:true, tillerman:true, paramedic:true, emt:false}, "1"),
+  mkE("e31","Keys, Jazarion",       {officer:false,operator:false,tillerman:true, paramedic:false,emt:true},  "2"),
+  mkE("e32","Kimmel, Aaron",        {officer:false,operator:true, tillerman:true, paramedic:true, emt:false}, "3"),
+  mkE("e33","Koss, Brian",          {officer:false,operator:true, tillerman:true, paramedic:true, emt:false}, "1"),
+  mkE("e34","Kuntz, Matthew",       {officer:false,operator:true, tillerman:true, paramedic:true, emt:false}, "2"),
+  mkE("e35","Lewis, Michael",       {officer:false,operator:true, tillerman:true, paramedic:true, emt:false}, "3"),
+  mkE("e36","Lodge, John",          {officer:false,operator:true, tillerman:true, paramedic:true, emt:false}, "1"),
+  mkE("e37","Lynn, Mark",           {officer:false,operator:true, tillerman:true, paramedic:true, emt:false}, "2"),
+  mkE("e38","Madden, Adam",         {officer:false,operator:false,tillerman:false,paramedic:false,emt:true},  "3"),
+  mkE("e39","Madden, Timothy",      {officer:true, operator:true, tillerman:true, paramedic:true, emt:false}, "1"),
+  mkE("e40","Miranda, Mateo",       {officer:false,operator:false,tillerman:false,paramedic:false,emt:true},  "2"),
+  mkE("e41","Pawlak, Matthew",      {officer:false,operator:true, tillerman:true, paramedic:true, emt:false}, "3"),
+  mkE("e42","Puhl, Adam",           {officer:true, operator:true, tillerman:true, paramedic:true, emt:false}, "1"),
+  mkE("e43","Putnam, Keagan",       {officer:false,operator:true, tillerman:true, paramedic:true, emt:false}, "2"),
+  mkE("e44","Radford, David",       {officer:true, operator:true, tillerman:true, paramedic:true, emt:false}, "3"),
+  mkE("e45","Rapp, Sheldon",        {officer:false,operator:false,tillerman:false,paramedic:false,emt:true},  "1"),
+  mkE("e46","Ray, Andrew",          {officer:false,operator:false,tillerman:false,paramedic:true, emt:false}, "2"),
+  mkE("e47","Reeser, Kash",         {officer:false,operator:false,tillerman:false,paramedic:false,emt:true},  "3"),
+  mkE("e48","Ries, Joshua",         {officer:true, operator:true, tillerman:true, paramedic:true, emt:false}, "1"),
+  mkE("e49","Salisbury, Emma",      {officer:false,operator:true, tillerman:true, paramedic:true, emt:false}, "2"),
+  mkE("e50","Scherer, Kyle",        {officer:false,operator:true, tillerman:true, paramedic:true, emt:false}, "3"),
+  mkE("e51","Schlater, Matthew",    {officer:false,operator:true, tillerman:true, paramedic:true, emt:false}, "1"),
+  mkE("e52","Sendelbach, David",    {officer:false,operator:true, tillerman:true, paramedic:true, emt:false}, "2"),
+  mkE("e53","Sorensen, Luke",       {officer:false,operator:true, tillerman:true, paramedic:true, emt:false}, "3"),
+  mkE("e54","Southerland, Sam",     {officer:false,operator:false,tillerman:false,paramedic:false,emt:true},  "1"),
+  mkE("e55","Temple, Adam",         {officer:true, operator:true, tillerman:true, paramedic:true, emt:false}, "2"),
+  mkE("e56","Temple, Ryan",         {officer:true, operator:true, tillerman:true, paramedic:true, emt:false}, "3"),
+  mkE("e57","Thonnerieux, Mitchell",{officer:false,operator:false,tillerman:false,paramedic:false,emt:true},  "1"),
+  mkE("e58","Valle, Lindsay",       {officer:false,operator:true, tillerman:true, paramedic:true, emt:false}, "2"),
+  mkE("e59","Wall, Colton",         {officer:false,operator:false,tillerman:false,paramedic:false,emt:true},  "3"),
+  mkE("e60","Wall, Michael",        {officer:true, operator:true, tillerman:true, paramedic:true, emt:false}, "1"),
+  mkE("e61","Webb, Brayden",        {officer:false,operator:false,tillerman:true, paramedic:false,emt:true},  "2"),
+  mkE("e62","Wells, Harley",        {officer:false,operator:true, tillerman:true, paramedic:true, emt:false}, "3"),
+  mkE("e63","Whelan, Connor",       {officer:false,operator:true, tillerman:true, paramedic:true, emt:false}, "1"),
+  mkE("e64","Williams, Chris",      {officer:false,operator:true, tillerman:true, paramedic:true, emt:false}, "2"),
+  mkE("e65","Williams, Robert",     {officer:true, operator:true, tillerman:true, paramedic:true, emt:false}, "3"),
+  mkE("e66","Williams, Wesley",     {officer:false,operator:true, tillerman:true, paramedic:true, emt:false}, "1"),
+];
+ 
+const DEFAULT_STATIONS = [
+  { id:"s22", label:"Station 22", color:"#dc2626", units:[
+    { id:"u_bat22", label:"Battalion 22", minSlots:1, slots:[{id:"sl_b22",  label:"Battalion Chief", requiredCert:"officer"}] },
+    { id:"u_m22",   label:"Medic 22",     minSlots:2, slots:[{id:"sl_m22a", label:"Medic A (Paramedic)", requiredCert:"paramedic"},{id:"sl_m22b",label:"Medic B (EMT)",requiredCert:"emt"}] },
+    { id:"u_e22",   label:"Engine 22",    minSlots:3, slots:[{id:"sl_e22o", label:"Officer/FFIC", requiredCert:"officer"},{id:"sl_e22p",label:"Operator",requiredCert:"operator"},{id:"sl_e22f",label:"Firefighter",requiredCert:null}] },
+    { id:"u_sq22",  label:"Squad 22",     minSlots:1, slots:[{id:"sl_s22a", label:"Paramedic", requiredCert:"paramedic"}] },
+  ]},
+  { id:"s23", label:"Station 23", color:"#2563eb", units:[
+    { id:"u_m23",   label:"Medic 23",     minSlots:2, slots:[{id:"sl_m23a", label:"Medic A (Paramedic)", requiredCert:"paramedic"},{id:"sl_m23b",label:"Medic B (EMT)",requiredCert:"emt"}] },
+    { id:"u_lad23", label:"Ladder 23",    minSlots:3, slots:[{id:"sl_l23o", label:"Officer/FFIC", requiredCert:"officer"},{id:"sl_l23t",label:"Tillerman",requiredCert:"tillerman"},{id:"sl_l23f",label:"Firefighter",requiredCert:null}] },
+  ]},
+  { id:"s25", label:"Station 25", color:"#059669", units:[
+    { id:"u_m25",   label:"Medic 25",     minSlots:2, slots:[{id:"sl_m25a", label:"Medic A (Paramedic)", requiredCert:"paramedic"},{id:"sl_m25b",label:"Medic B (EMT)",requiredCert:"emt"}] },
+    { id:"u_e25",   label:"Engine 25",    minSlots:3, slots:[{id:"sl_e25o", label:"Officer/FFIC", requiredCert:"officer"},{id:"sl_e25p",label:"Operator",requiredCert:"operator"},{id:"sl_e25f",label:"Firefighter",requiredCert:null}] },
+  ]},
+];
+ 
+// Default staffing thresholds
+const DEFAULT_THRESHOLDS = { min: 16, max: 20 };
+ 
+// Default recurring duties (array of { id, title, assignedTo (free text) })
+const DEFAULT_DUTIES = [];
+ 
+// Position Rotations: [{ id, name, color, cycleDays, anchorDate, positions: [{ id, label, empId }] }]
+// cycleDays = total days in one full rotation loop
+// anchorDate = the date position[0] starts its first cycle slot
+const DEFAULT_ROTATIONS = [];
+ 
+function getRotationSlotForDate(rotation, targetDate) {
+  // Returns the position index (0-based) that is "active" on targetDate
+  if (!rotation.positions.length) return null;
+  const diff = daysBetween(rotation.anchorDate, targetDate);
+  const idx = ((diff % rotation.cycleDays) + rotation.cycleDays) % rotation.cycleDays;
+  // Find which position owns this day-slot
+  // Each position occupies (cycleDays / positions.length) days, round-robin
+  const posCount = rotation.positions.length;
+  const daysPerPos = rotation.cycleDays / posCount;
+  const posIdx = Math.floor(idx / daysPerPos) % posCount;
+  return posIdx;
+}
+function getRotationEmpForDate(rotation, targetDate) {
+  const posIdx = getRotationSlotForDate(rotation, targetDate);
+  if (posIdx === null || posIdx === undefined) return null;
+  return rotation.positions[posIdx] || null;
+}
+ 
+// Straight 24/24/24 rotation
+const getDefaultAnchor = () => ({ date: todayStr(), unit: "2" });
+const emptyDay = () => ({ onDuty:[], assignments:{}, notes:"" });
+ 
+// ─── STORAGE ──────────────────────────────────────────────────────────────────
+function load(key, fallback) { try { const v=localStorage.getItem(key); return v?JSON.parse(v):fallback; } catch{ return fallback; } }
+function save(key, val) { try { localStorage.setItem(key, JSON.stringify(val)); } catch{} }
+ 
+// ─── UTILS ───────────────────────────────────────────────────────────────────
+let _c = Date.now();
+function uid() { return "u"+(++_c).toString(36); }
+function todayStr() {
+  const d=new Date();
+  return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`;
+}
+function daysBetween(a, b) {
+  const da=new Date(a+"T12:00:00"), db=new Date(b+"T12:00:00");
+  return Math.round((db-da)/(1000*60*60*24));
+}
+function getShiftUnit(anchor, targetDate) {
+  const unitOrder = ["1","2","3"];
+  const anchorIdx = unitOrder.indexOf(anchor.unit);
+  const diff = daysBetween(anchor.date, targetDate);
+  const unitIdx = ((anchorIdx + diff) % 3 + 3) % 3;
+  return unitOrder[unitIdx];
+}
+function getMonthShifts(year, month, anchor) {
+  const days = [];
+  const daysInMonth = new Date(year, month+1, 0).getDate();
+  for (let d=1; d<=daysInMonth; d++) {
+    const ds = `${year}-${String(month+1).padStart(2,"0")}-${String(d).padStart(2,"0")}`;
+    const unit = getShiftUnit(anchor, ds);
+    days.push({ date:ds, day:d, unit, isToday: ds===todayStr() });
+  }
+  return days;
+}
+function fmtDateLong(s) {
+  if(!s) return "";
+  const d=new Date(s+"T12:00:00");
+  return d.toLocaleDateString("en-US",{weekday:"long",month:"long",day:"numeric",year:"numeric"});
+}
+function fmtDateShort(s) {
+  if(!s) return "";
+  const d=new Date(s+"T12:00:00");
+  return d.toLocaleDateString("en-US",{weekday:"short",month:"short",day:"numeric"});
+}
+ 
+// ─── DESIGN SYSTEM ────────────────────────────────────────────────────────────
+const C = {
+  bg0:"#060d18",
+  bg1:"#0c1829",
+  bg2:"#132033",
+  bg3:"#1a2d45",
+  bg4:"#213652",
+  border:"#1e3450",
+  borderHi:"#2d4d6e",
+  borderBright:"#3d6a96",
+  text:"#eef4fc",
+  textSub:"#90aecb",
+  textMuted:"#45607d",
+  accent:"#f97316",
+  accentHov:"#fb923c",
+  accentDim:"#7c3311",
+  green:"#34d399", greenDim:"#022c1e", greenBorder:"#065f46", greenGlow:"#34d39930",
+  red:"#fb7185",   redDim:"#2d0a14",   redBorder:"#9f1239",
+  amber:"#fbbf24", amberDim:"#1c1205", amberBorder:"#92400e",
+  staffedBg:"#022c1e",
+  staffedBorder:"#065f46",
+  staffedGlow:"0 0 0 1px #065f46, 0 0 16px #34d39920",
+};
+ 
+const GLOBAL_CSS = `
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap');
+*, *::before, *::after { box-sizing: border-box; }
+body { margin: 0; }
+@keyframes staffedPulse {
+  0%,100% { box-shadow: 0 0 0 1px #065f46, 0 0 12px #34d39918; }
+  50%      { box-shadow: 0 0 0 1px #065f46, 0 0 22px #34d39938; }
+}
+@keyframes fadeSlideIn {
+  from { opacity:0; transform:translateY(4px); }
+  to   { opacity:1; transform:translateY(0); }
+}
+.staffed-card { animation: staffedPulse 3s ease-in-out infinite; }
+.fade-in { animation: fadeSlideIn .2s ease both; }
+::-webkit-scrollbar { width:5px; height:5px; }
+::-webkit-scrollbar-track { background:transparent; }
+::-webkit-scrollbar-thumb { background:#1e3450; border-radius:10px; }
+::-webkit-scrollbar-thumb:hover { background:#2d4d6e; }
+`;
+ 
+function GlobalStyles() {
+  return <style dangerouslySetInnerHTML={{__html:GLOBAL_CSS}}/>;
+}
+ 
+function Btn({ children, onClick, variant="secondary", size="md", disabled=false, style:ex={} }) {
+  const V = {
+    primary:   { bg:"#ea6c0a", text:"#fff",     border:"#f97316", shadow:"0 3px 12px #f973165a" },
+    secondary: { bg:"#1a2d45", text:"#90aecb",  border:"#2d4d6e", shadow:"0 2px 6px #00000050" },
+    danger:    { bg:"#881337", text:"#fda4af",  border:"#be123c", shadow:"0 2px 8px #fb71853a" },
+    success:   { bg:"#065f46", text:"#6ee7b7",  border:"#059669", shadow:"0 2px 8px #34d3993a" },
+    ghost:     { bg:"transparent", text:"#90aecb", border:"#1e3450", shadow:"none" },
+  };
+  const v = V[variant] || V.secondary;
+  const pad = size==="sm" ? "5px 11px" : size==="lg" ? "11px 24px" : "8px 16px";
+  const fs  = size==="sm" ? 11 : size==="lg" ? 15 : 13;
+  return (
+    <button onClick={onClick} disabled={disabled}
+      style={{ background:v.bg, color:v.text, border:`1px solid ${v.border}`, borderRadius:8,
+               padding:pad, fontSize:fs, fontWeight:700, cursor:disabled?"not-allowed":"pointer",
+               display:"inline-flex", alignItems:"center", gap:5, whiteSpace:"nowrap", flexShrink:0,
+               boxShadow:v.shadow, opacity:disabled?.45:1, letterSpacing:.2, transition:"opacity .1s",
+               ...ex }}>
+      {children}
+    </button>
+  );
+}
+ 
+const base = {
+  app:   { fontFamily:"'Inter',system-ui,sans-serif", background:C.bg0, minHeight:"100vh", color:C.text },
+  hdr:   { background:`linear-gradient(180deg,${C.bg2} 0%,${C.bg1} 100%)`, borderBottom:`1px solid ${C.border}`,
+           padding:"0 20px", display:"flex", alignItems:"center", gap:14, height:62,
+           position:"sticky", top:0, zIndex:300, flexShrink:0,
+           boxShadow:"0 1px 0 #1e3450, 0 4px 20px #00000060" },
+  logo:  { fontFamily:"monospace", fontWeight:900, fontSize:16, color:C.accent, letterSpacing:4,
+           textShadow:`0 0 20px ${C.accent}60` },
+  card:  { background:C.bg1, border:`1px solid ${C.border}`, borderRadius:12, padding:16 },
+  input: { background:C.bg0, border:`1px solid ${C.border}`, borderRadius:8, color:C.text,
+           padding:"9px 13px", fontSize:13, outline:"none", width:"100%",
+           transition:"border .15s", boxSizing:"border-box" },
+  lbl:   { fontSize:10, fontWeight:700, color:C.textMuted, textTransform:"uppercase",
+           letterSpacing:1.2, display:"block", marginBottom:7 },
+};
+ 
+function CertChips({ certs }) {
+  const active = CERT_DEFS.filter(c=>certs[c.key]);
+  if (!active.length) return null;
+  return (
+    <span style={{ display:"flex", gap:3, flexWrap:"wrap" }}>
+      {active.map(c=>(
+        <span key={c.key} style={{ background:c.color+"18", color:c.color,
+          border:`1px solid ${c.color}40`, borderRadius:4, padding:"1px 5px",
+          fontSize:9, fontWeight:800, letterSpacing:.5 }}>
+          {c.key.slice(0,3).toUpperCase()}
+        </span>
+      ))}
+    </span>
+  );
+}
+ 
+function UnitBadge({ unitKey, small }) {
+  const u = unitDef(unitKey); if (!u) return null;
+  return (
+    <span style={{ background:u.bg, color:u.text, border:`1px solid ${u.border}`,
+      borderRadius:5, padding:small?"1px 6px":"3px 9px",
+      fontSize:small?9:11, fontWeight:800, letterSpacing:.6, flexShrink:0,
+      boxShadow:`0 0 6px ${u.color}30` }}>
+      {u.label}
+    </span>
+  );
+}
+ 
+function AbsenceBadge({ absKey }) {
+  const a = absenceDef(absKey); if (!a) return null;
+  return (
+    <span style={{ background:a.color+"20", color:a.color, border:`1px solid ${a.color}50`,
+      borderRadius:5, padding:"2px 7px", fontSize:10, fontWeight:700,
+      display:"inline-flex", alignItems:"center", gap:4 }}>
+      {a.icon} {a.label}
+    </span>
+  );
+}
+ 
+function Modal({ title, onClose, children, width=460 }) {
+  return (
+    <div style={{ position:"fixed", inset:0, background:"rgba(3,9,18,.88)", zIndex:500,
+      display:"flex", alignItems:"center", justifyContent:"center", padding:16,
+      backdropFilter:"blur(4px)" }}
+      onClick={e=>e.target===e.currentTarget&&onClose()}>
+      <div className="fade-in" style={{ background:C.bg2, border:`1px solid ${C.borderHi}`,
+        borderRadius:16, width:"100%", maxWidth:width, maxHeight:"92vh",
+        display:"flex", flexDirection:"column",
+        boxShadow:"0 32px 80px #000000b0, 0 0 0 1px #1e3450" }}>
+        <div style={{ display:"flex", alignItems:"center", justifyContent:"space-between",
+          padding:"15px 20px", borderBottom:`1px solid ${C.border}`, flexShrink:0 }}>
+          <b style={{ fontSize:15, color:C.text, fontWeight:800 }}>{title}</b>
+          <Btn onClick={onClose} variant="ghost" size="sm">✕</Btn>
+        </div>
+        <div style={{ padding:20, overflowY:"auto", flex:1 }}>{children}</div>
+      </div>
+    </div>
+  );
+}
+ 
+function Confirm({ msg, onYes, onNo, yesLabel="Delete", yesVariant="danger" }) {
+  return (
+    <Modal title="Confirm" onClose={onNo} width={380}>
+      <p style={{ margin:"0 0 20px", color:C.textSub, lineHeight:1.7, fontSize:14 }}>{msg}</p>
+      <div style={{ display:"flex", gap:10, justifyContent:"flex-end" }}>
+        <Btn onClick={onNo} variant="ghost">Cancel</Btn>
+        <Btn onClick={onYes} variant={yesVariant}>{yesLabel}</Btn>
+      </div>
+    </Modal>
+  );
+}
+ 
+function FilterPill({ label, active, color, onClick }) {
+  return (
+    <button onClick={onClick}
+      style={{ background:active ? color+"ee" : C.bg2,
+               color: active ? "#fff" : color || C.textSub,
+               border:`1px solid ${active ? color : C.border}`,
+               borderRadius:20, padding:"5px 13px", cursor:"pointer",
+               fontSize:11, fontWeight:700, transition:"all .15s",
+               boxShadow: active ? `0 2px 10px ${color}50` : "none",
+               whiteSpace:"nowrap" }}>
+      {label}
+    </button>
+  );
+}
+ 
+// ════════════════════════════════════════════════════════════════════════════
+// NOTES PANEL — used inside DayBoard
+// ════════════════════════════════════════════════════════════════════════════
+function NotesPanel({ notes, onChange }) {
+  return (
+    <div style={{ background:C.bg1, border:`1px solid ${C.borderHi}`, borderRadius:12,
+                  padding:"12px 14px" }}>
+      <div style={{ fontSize:11, fontWeight:800, color:C.textMuted, textTransform:"uppercase",
+                    letterSpacing:1.2, marginBottom:8 }}>
+        📝 Shift Notes
+      </div>
+      <textarea
+        value={notes || ""}
+        onChange={e=>onChange(e.target.value)}
+        placeholder="Add notes for this shift (special assignments, alerts, reminders)…"
+        rows={4}
+        style={{ ...base.input, resize:"vertical", lineHeight:1.6, fontFamily:"inherit",
+                 minHeight:80 }}
+      />
+    </div>
+  );
+}
+ 
+// ════════════════════════════════════════════════════════════════════════════
+// RECURRING DUTIES PANEL — used inside DayBoard (read) and Settings (edit)
+// ════════════════════════════════════════════════════════════════════════════
+function RecurringDutiesPanel({ duties }) {
+  if (!duties || duties.length === 0) return null;
+  return (
+    <div style={{ background:C.bg1, border:`1px solid #2d4d6e`, borderRadius:12,
+                  padding:"12px 14px" }}>
+      <div style={{ fontSize:11, fontWeight:800, color:C.textMuted, textTransform:"uppercase",
+                    letterSpacing:1.2, marginBottom:8 }}>
+        🔁 Recurring Duties
+      </div>
+      <div style={{ display:"flex", flexDirection:"column", gap:6 }}>
+        {duties.map(d=>(
+          <div key={d.id} style={{ display:"flex", gap:10, alignItems:"flex-start",
+            background:C.bg2, border:`1px solid ${C.border}`, borderRadius:8,
+            padding:"7px 10px" }}>
+            <div style={{ flex:1, minWidth:0 }}>
+              <div style={{ fontSize:12, fontWeight:700, color:C.text }}>{d.title}</div>
+              {d.assignedTo && (
+                <div style={{ fontSize:11, color:C.textSub, marginTop:2 }}>{d.assignedTo}</div>
+              )}
+            </div>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+ 
+// ════════════════════════════════════════════════════════════════════════════
+// TODAY / DAY STAFFING — drag & drop board
+// ════════════════════════════════════════════════════════════════════════════
+function DayBoard({ roster, stations, dayState, onChange, shiftUnitKey, compact, duties, thresholds }) {
+  const dragEmpId = useRef(null);
+  const [dragOver, setDragOver] = useState(null);
+ 
+  const { onDuty: onDutyIds, assignments, notes } = dayState;
+  const tMin = thresholds?.min ?? 16;
+  const tMax = thresholds?.max ?? 20;
+ 
+  const assignedSet   = useMemo(()=>new Set(Object.values(assignments).filter(Boolean)),[assignments]);
+  const onDutyList    = useMemo(()=>roster.filter(e=>onDutyIds.includes(e.id)),[roster,onDutyIds]);
+  const availableList = useMemo(()=>onDutyList.filter(e=>!assignedSet.has(e.id)),[onDutyList,assignedSet]);
+ 
+  const count    = onDutyList.length;
+  const countOK  = count>=tMin && count<=tMax;
+ 
+  const [rosterQ,   setRosterQ]   = useState("");
+  const [certFilt,  setCertFilt]  = useState(null);
+  const [unitFilt,  setUnitFilt]  = useState(null);
+  const [resetConf, setResetConf] = useState(false);
+ 
+  const filteredRoster = roster.filter(e=>{
+    if(rosterQ&&!e.name.toLowerCase().includes(rosterQ.toLowerCase())) return false;
+    if(certFilt&&!e.certs[certFilt]) return false;
+    if(unitFilt&&e.unit!==unitFilt) return false;
+    return true;
+  });
+ 
+  function onDragStart(e, empId) {
+    const emp=roster.find(r=>r.id===empId);
+    if(emp?.absence) { e.preventDefault(); return; }
+    dragEmpId.current = empId;
+    e.dataTransfer.effectAllowed = "move";
+  }
+  function onSlotDragOver(e, slotId, slot) {
+    e.preventDefault();
+    const empId = dragEmpId.current;
+    if(!empId) return;
+    const emp = roster.find(r=>r.id===empId);
+    if(!emp) return;
+    if(slot.requiredCert && !meetsReq(emp, slot.requiredCert)) { e.dataTransfer.dropEffect="none"; return; }
+    e.dataTransfer.dropEffect = "move";
+    setDragOver(slotId);
+  }
+  function onSlotDrop(e, slotId, slot) {
+    e.preventDefault();
+    setDragOver(null);
+    const empId = dragEmpId.current;
+    if(!empId) return;
+    const emp = roster.find(r=>r.id===empId);
+    if(!emp || emp.absence) return;
+    if(slot.requiredCert && !meetsReq(emp, slot.requiredCert)) return;
+    const nextOnDuty = onDutyIds.includes(empId) ? onDutyIds : [...onDutyIds, empId];
+    const nextAssign = {...assignments};
+    Object.keys(nextAssign).forEach(k=>{ if(nextAssign[k]===empId) nextAssign[k]=null; });
+    nextAssign[slotId] = empId;
+    onChange({ ...dayState, onDuty:nextOnDuty, assignments:nextAssign });
+    dragEmpId.current = null;
+  }
+  function onDragEnd() { dragEmpId.current=null; setDragOver(null); }
+ 
+  const [confirmPending, setConfirmPending] = useState(null);
+ 
+  function requestRemoveFromDuty(emp) {
+    if (!onDutyIds.includes(emp.id)) return;
+    setConfirmPending({ type:"offduty", empId:emp.id, name:emp.name });
+  }
+  function requestClearSlot(slotId, empName) {
+    setConfirmPending({ type:"slot", slotId, name:empName });
+  }
+  function confirmRemove() {
+    if (!confirmPending) return;
+    if (confirmPending.type === "offduty") {
+      const nextA = {...assignments};
+      Object.keys(nextA).forEach(k=>{ if(nextA[k]===confirmPending.empId) nextA[k]=null; });
+      onChange({ ...dayState, onDuty:onDutyIds.filter(x=>x!==confirmPending.empId), assignments:nextA });
+    } else {
+      onChange({ ...dayState, onDuty:onDutyIds, assignments:{...assignments,[confirmPending.slotId]:null} });
+    }
+    setConfirmPending(null);
+  }
+ 
+  function toggleOnDuty(empId) {
+    const emp = roster.find(r=>r.id===empId);
+    if(emp?.absence) return;
+    if(onDutyIds.includes(empId)) { requestRemoveFromDuty(emp); }
+    else { onChange({ ...dayState, onDuty:[...onDutyIds,empId], assignments }); }
+  }
+ 
+  function updateNotes(val) {
+    onChange({ ...dayState, notes: val });
+  }
+ 
+  function unitOK(unit) {
+    return unit.slots.filter(sl => {
+      const empId = assignments[sl.id];
+      return empId && roster.find(e => e.id === empId);
+    }).length >= unit.minSlots;
+  }
+ 
+  const certCounts = useMemo(()=>{
+    const c={}; CERT_DEFS.forEach(cd=>{c[cd.key]=onDutyList.filter(e=>e.certs[cd.key]).length;});
+    return c;
+  },[onDutyList]);
+ 
+  const shiftUD = unitDef(shiftUnitKey);
+ 
+  function doPrint() {
+    const w=window.open("","_blank");
+    if(!w){ alert("Print blocked — please allow popups for this page and try again."); return; }
+ 
+    const today      = todayStr();
+    const dateLong   = fmtDateLong(today);
+    const unitLabel  = shiftUD ? shiftUD.label : "";
+    const generated  = new Date().toLocaleString("en-US",{month:"short",day:"numeric",year:"numeric",hour:"numeric",minute:"2-digit"});
+ 
+    // Cert summary for header strip
+    const certSummary = CERT_DEFS.map(cd => {
+      const n = onDutyList.filter(e=>e.certs[cd.key]).length;
+      return n > 0 ? `<span class="cert-pip"><span class="cert-count">${n}</span> ${cd.label}</span>` : "";
+    }).join("");
+ 
+    // Apparatus sections — each station is a row of unit cards
+    let apparatusHtml = "";
+    stations.forEach(st => {
+      let unitCards = "";
+      st.units.forEach(u => {
+        const ok = unitOK(u);
+        let rows = "";
+        u.slots.forEach(sl => {
+          const emp = roster.find(e => e.id === assignments[sl.id]);
+          const lastName = emp ? emp.name.split(",")[0].trim() : "";
+          const firstName = emp ? (emp.name.split(",")[1]||"").trim() : "";
+          const displayName = emp ? (firstName ? `${lastName}, ${firstName}` : lastName) : "";
+          rows += `<tr class="${emp?'filled':'open-row'}">
+            <td class="pos-label">${sl.label}</td>
+            <td class="pos-name">${displayName || '<span class="dash">—</span>'}</td>
+          </tr>`;
+        });
+        unitCards += `<div class="unit-card ${ok?"ok":"open"}">
+          <div class="unit-hdr">
+            <span class="unit-name">${u.label}</span>
+            <span class="unit-pill ${ok?"pill-ok":"pill-open"}">${ok?"✓":"○"}</span>
+          </div>
+          <table><tbody>${rows}</tbody></table>
+        </div>`;
+      });
+      apparatusHtml += `<div class="station-block">
+        <div class="station-rule"><span class="station-name">${st.label}</span></div>
+        <div class="unit-grid">${unitCards}</div>
+      </div>`;
+    });
+ 
+    // Unassigned — clean pill list
+    let unassignedHtml = "";
+    if (availableList.length) {
+      const pills = availableList.map(e => `<span class="name-pill">${e.name}</span>`).join("");
+      unassignedHtml = `<div class="bottom-section">
+        <div class="bottom-label">Unassigned On-Duty &nbsp;<span class="bottom-count">${availableList.length}</span></div>
+        <div class="name-pills">${pills}</div>
+      </div>`;
+    }
+ 
+    // Recurring duties
+    let dutiesHtml = "";
+    if (duties && duties.length > 0) {
+      const rows = duties.map(d =>
+        `<div class="duty-row">
+          <span class="duty-title">${d.title}</span>
+          ${d.assignedTo ? `<span class="duty-assign">${d.assignedTo}</span>` : ""}
+        </div>`
+      ).join("");
+      dutiesHtml = `<div class="duties-block">${rows}</div>`;
+    }
+ 
+    // Notes
+    let notesHtml = "";
+    if (notes && notes.trim()) {
+      const safe = notes.replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;");
+      notesHtml = `<div class="bottom-section">
+        <div class="bottom-label">Shift Notes</div>
+        <div class="notes-body">${safe}</div>
+      </div>`;
+    }
+ 
+    const h = `<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"/>
+<title>HHFD Staffing · ${dateLong}</title>
+<style>
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap');
+*{box-sizing:border-box;margin:0;padding:0;}
+body{
+  font-family:'Inter',Arial,sans-serif;
+  font-size:10.5px;
+  color:#111827;
+  background:#fff;
+  padding:18px 20px 40px;
+  line-height:1.4;
+  -webkit-print-color-adjust:exact;
+  print-color-adjust:exact;
+}
+ 
+/* ── PAGE HEADER ── */
+.page-header{
+  display:flex;
+  align-items:stretch;
+  justify-content:space-between;
+  margin-bottom:12px;
+  gap:16px;
+}
+.hdr-left{
+  display:flex;
+  flex-direction:column;
+  justify-content:flex-end;
+}
+.dept{
+  font-size:20px;
+  font-weight:900;
+  letter-spacing:3px;
+  color:#111827;
+  text-transform:uppercase;
+  line-height:1;
+}
+.doc-sub{
+  font-size:9px;
+  font-weight:600;
+  color:#9ca3af;
+  letter-spacing:2px;
+  text-transform:uppercase;
+  margin-top:3px;
+}
+.hdr-right{
+  text-align:right;
+  display:flex;
+  flex-direction:column;
+  justify-content:flex-end;
+  gap:3px;
+}
+.hdr-date{
+  font-size:12px;
+  font-weight:700;
+  color:#111827;
+  line-height:1.2;
+}
+.hdr-unit{
+  font-size:10px;
+  font-weight:600;
+  color:#6b7280;
+}
+.hdr-count{
+  display:inline-block;
+  background:#111827;
+  color:#fff;
+  font-size:9.5px;
+  font-weight:800;
+  letter-spacing:.6px;
+  padding:2px 10px;
+  border-radius:20px;
+  align-self:flex-end;
+}
+ 
+/* ── CERT STRIP ── */
+.cert-strip{
+  display:flex;
+  gap:6px;
+  flex-wrap:wrap;
+  align-items:center;
+  background:#f8f9fb;
+  border:1px solid #e5e7eb;
+  border-radius:6px;
+  padding:5px 10px;
+  margin-bottom:10px;
+}
+.cert-pip{
+  font-size:9.5px;
+  font-weight:600;
+  color:#374151;
+  display:flex;
+  align-items:center;
+  gap:3px;
+}
+.cert-pip + .cert-pip::before{
+  content:"";
+  display:inline-block;
+  width:1px;
+  height:10px;
+  background:#d1d5db;
+  margin-right:6px;
+}
+.cert-count{
+  font-weight:800;
+  color:#111827;
+}
+ 
+/* ── DIVIDER LINE ── */
+.page-rule{
+  border:none;
+  border-top:2px solid #111827;
+  margin-bottom:10px;
+}
+ 
+/* ── DUTIES BLOCK ── */
+.duties-block{
+  display:flex;
+  flex-wrap:wrap;
+  gap:3px;
+  margin-bottom:10px;
+  padding:6px 8px;
+  background:#fffbeb;
+  border:1px solid #fde68a;
+  border-radius:6px;
+}
+.duty-row{
+  display:flex;
+  align-items:baseline;
+  gap:8px;
+  width:100%;
+  padding:1px 0;
+  font-size:10px;
+}
+.duty-row:not(:last-child){
+  border-bottom:1px solid #fef3c7;
+  padding-bottom:3px;
+  margin-bottom:2px;
+}
+.duty-title{ font-weight:700; color:#92400e; }
+.duty-assign{ font-weight:400; color:#78350f; }
+ 
+/* ── STATION BLOCKS ── */
+.station-block{ margin-bottom:10px; }
+.station-rule{
+  display:flex;
+  align-items:center;
+  gap:8px;
+  margin-bottom:5px;
+}
+.station-name{
+  font-size:9px;
+  font-weight:800;
+  text-transform:uppercase;
+  letter-spacing:1.8px;
+  color:#6b7280;
+  white-space:nowrap;
+}
+.station-rule::after{
+  content:"";
+  flex:1;
+  height:1px;
+  background:#e5e7eb;
+}
+ 
+/* ── UNIT GRID ── */
+.unit-grid{
+  display:grid;
+  grid-template-columns:repeat(auto-fill, minmax(148px,1fr));
+  gap:5px;
+}
+ 
+/* ── UNIT CARDS ── */
+.unit-card{
+  border-radius:5px;
+  overflow:hidden;
+  border:1px solid #e5e7eb;
+}
+.unit-card.ok  { border-color:#a7f3d0; }
+.unit-card.open{ border-color:#e5e7eb; }
+ 
+.unit-hdr{
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  padding:3px 7px;
+  background:#f3f4f6;
+  border-bottom:1px solid #e5e7eb;
+}
+.unit-card.ok .unit-hdr{ background:#ecfdf5; border-bottom-color:#a7f3d0; }
+ 
+.unit-name{
+  font-size:9.5px;
+  font-weight:700;
+  color:#111827;
+  letter-spacing:.2px;
+}
+.unit-pill{
+  font-size:8px;
+  font-weight:800;
+  padding:1px 5px;
+  border-radius:8px;
+}
+.pill-ok  { background:#d1fae5; color:#065f46; }
+.pill-open{ background:#f3f4f6; color:#9ca3af; }
+ 
+.unit-card table{ width:100%; border-collapse:collapse; }
+.unit-card tr.filled:not(:last-child) td{ border-bottom:1px solid #f3f4f6; }
+.unit-card tr.open-row:not(:last-child) td{ border-bottom:1px dotted #f3f4f6; }
+.unit-card td{ padding:2.5px 7px; vertical-align:middle; }
+.pos-label{
+  font-size:9px;
+  color:#9ca3af;
+  font-weight:500;
+  width:42%;
+}
+.pos-name{
+  font-size:9.5px;
+  font-weight:600;
+  color:#111827;
+}
+.dash{ color:#d1d5db; font-weight:400; }
+ 
+/* ── BOTTOM SECTIONS ── */
+.bottom-section{
+  margin-top:8px;
+  padding-top:7px;
+  border-top:1px solid #e5e7eb;
+}
+.bottom-label{
+  font-size:9px;
+  font-weight:800;
+  text-transform:uppercase;
+  letter-spacing:1.5px;
+  color:#9ca3af;
+  margin-bottom:5px;
+  display:flex;
+  align-items:center;
+  gap:6px;
+}
+.bottom-count{
+  background:#e5e7eb;
+  color:#374151;
+  font-size:9px;
+  font-weight:700;
+  padding:0px 5px;
+  border-radius:8px;
+  letter-spacing:0;
+}
+ 
+/* Unassigned names */
+.name-pills{
+  display:flex;
+  flex-wrap:wrap;
+  gap:4px;
+}
+.name-pill{
+  font-size:9.5px;
+  font-weight:500;
+  color:#374151;
+  background:#f3f4f6;
+  border:1px solid #e5e7eb;
+  border-radius:4px;
+  padding:1px 7px;
+  line-height:1.7;
+}
+ 
+/* Notes */
+.notes-body{
+  font-size:10px;
+  color:#374151;
+  line-height:1.7;
+  white-space:pre-wrap;
+  padding:6px 10px;
+  background:#f9fafb;
+  border-left:3px solid #374151;
+  border-radius:0 4px 4px 0;
+}
+ 
+/* ── FOOTER ── */
+.page-footer{
+  position:fixed;
+  bottom:12px;
+  left:20px;
+  right:20px;
+  display:flex;
+  justify-content:space-between;
+  font-size:8.5px;
+  color:#d1d5db;
+  border-top:1px solid #f3f4f6;
+  padding-top:4px;
+}
+ 
+@media print{
+  body{ padding:10px 14px 36px; }
+  @page{ margin:8mm 10mm; size:letter portrait; }
+  .page-footer{ position:fixed; }
+}
+</style>
+</head>
+<body>
+ 
+<div class="page-header">
+  <div class="hdr-left">
+    <div class="dept">Huber Heights<br>Division of Fire</div>
+    <div class="doc-sub">Daily Staffing Report</div>
+  </div>
+  <div class="hdr-right">
+    <div class="hdr-date">${dateLong}</div>
+    ${unitLabel ? `<div class="hdr-unit">${unitLabel}</div>` : ""}
+    <div class="hdr-count">${count} Personnel On Duty</div>
+  </div>
+</div>
+ 
+<hr class="page-rule"/>
+ 
+${count > 0 ? `<div class="cert-strip">${certSummary}</div>` : ""}
+${dutiesHtml}
+${apparatusHtml}
+${unassignedHtml}
+${notesHtml}
+ 
+<div class="page-footer">
+  <span>Huber Heights Division of Fire &nbsp;·&nbsp; Daily Staffing</span>
+  <span>Generated ${generated}</span>
+</div>
+ 
+<script>window.onload=()=>{ window.print(); }<\/script>
+</body>
+</html>`;
+ 
+    w.document.write(h); w.document.close();
+  }
+ 
+  return (
+    <div style={{ display:"grid", gridTemplateColumns:compact?"260px 1fr":"310px 1fr", gap:16, padding:compact?0:4 }}>
+      {/* ── LEFT: Roster panel ── */}
+      <div style={{ display:"flex", flexDirection:"column", gap:12 }}>
+        {/* Status hero card */}
+        <div style={{ background: countOK
+          ? `linear-gradient(135deg,${C.greenDim} 0%,#033d28 100%)`
+          : `linear-gradient(135deg,${C.redDim} 0%,#3d0a18 100%)`,
+          border:`2px solid ${countOK?C.greenBorder:C.redBorder}`,
+          borderRadius:14, padding:"14px 16px",
+          boxShadow: countOK ? C.staffedGlow : "none" }}>
+          <div style={{ display:"flex", alignItems:"center", justifyContent:"space-between", marginBottom:8 }}>
+            <div>
+              <div style={{ display:"flex", alignItems:"baseline", gap:6 }}>
+                <span style={{ fontSize:42, fontWeight:900, color:countOK?C.green:C.red, lineHeight:1,
+                  textShadow:countOK?`0 0 20px ${C.green}50`:`0 0 20px ${C.red}50` }}>{count}</span>
+                <span style={{ color:C.textMuted, fontSize:12, fontWeight:600 }}>on duty</span>
+              </div>
+              <div style={{ fontSize:10, color:C.textMuted, marginTop:2 }}>Target: {tMin} – {tMax}</div>
+            </div>
+            <div style={{ textAlign:"right", display:"flex", flexDirection:"column", gap:5, alignItems:"flex-end" }}>
+              <div style={{ fontSize:13, fontWeight:800, color:countOK?C.green:C.red,
+                background:countOK?C.greenDim:C.redDim, border:`1px solid ${countOK?C.greenBorder:C.redBorder}`,
+                borderRadius:8, padding:"4px 10px" }}>
+                {countOK ? "✓ VALID" : "⚠ INVALID"}
+              </div>
+              {shiftUD && <UnitBadge unitKey={shiftUnitKey}/>}
+            </div>
+          </div>
+          {count>0 && (
+            <div style={{ display:"flex", flexWrap:"wrap", gap:5 }}>
+              {CERT_DEFS.map(c=>(
+                <span key={c.key} style={{ background:c.color+"20", color:c.color,
+                  border:`1px solid ${c.color}40`, borderRadius:6, padding:"3px 8px",
+                  fontSize:11, fontWeight:700 }}>
+                  {c.label} {certCounts[c.key]}
+                </span>
+              ))}
+            </div>
+          )}
+        </div>
+ 
+        {/* Unassigned holding area */}
+        {availableList.length>0 && (
+          <div style={{ background:`linear-gradient(135deg,${C.amberDim},#241807)`,
+            border:`1px solid ${C.amberBorder}`, borderRadius:12, padding:"11px 13px" }}>
+            <div style={{ fontSize:11, fontWeight:800, color:C.amber, marginBottom:8, letterSpacing:.8 }}>
+              ON DUTY — UNASSIGNED ({availableList.length})
+            </div>
+            <div style={{ display:"flex", flexDirection:"column", gap:3 }}>
+              {availableList.map(e=>{
+                const ud=unitDef(e.unit);
+                return (
+                  <div key={e.id} draggable onDragStart={ev=>onDragStart(ev,e.id)} onDragEnd={onDragEnd}
+                    style={{ display:"flex", alignItems:"center", gap:6, padding:"6px 9px",
+                      borderRadius:7, cursor:"grab", userSelect:"none",
+                      background:ud?ud.bg:C.bg3, border:`1px solid ${ud?ud.border:C.border}`,
+                      transition:"transform .1s" }}>
+                    {ud && <div style={{ width:3, height:20, borderRadius:2, background:ud.color }}/>}
+                    <span style={{ fontSize:12, fontWeight:600, color:ud?ud.text:C.text,
+                      flex:1, minWidth:0, overflow:"hidden", textOverflow:"ellipsis", whiteSpace:"nowrap" }}>
+                      {e.name}
+                    </span>
+                    <span style={{ fontSize:10, color:C.textMuted }}>☰</span>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
+ 
+        {/* Full roster */}
+        <div style={{ ...base.card, padding:13 }}>
+          <div style={{ fontSize:11, fontWeight:800, color:C.textMuted, textTransform:"uppercase",
+            letterSpacing:1.2, marginBottom:9 }}>
+            Roster <span style={{ color:C.textMuted, fontWeight:400 }}>— click ✓ or drag to board</span>
+          </div>
+          <input style={{ ...base.input, marginBottom:9 }} placeholder="Search name…"
+            value={rosterQ} onChange={e=>setRosterQ(e.target.value)}/>
+          <div style={{ fontSize:9, fontWeight:800, color:C.textMuted, textTransform:"uppercase",
+            letterSpacing:1, marginBottom:5 }}>Filter by Cert</div>
+          <div style={{ display:"flex", gap:4, flexWrap:"wrap", marginBottom:8 }}>
+            <FilterPill label="All" active={!certFilt&&!unitFilt} color={C.textSub}
+              onClick={()=>{setCertFilt(null);setUnitFilt(null);}}/>
+            {CERT_DEFS.map(c=>(
+              <FilterPill key={c.key} label={c.label} active={certFilt===c.key} color={c.color}
+                onClick={()=>{setCertFilt(p=>p===c.key?null:c.key);setUnitFilt(null);}}/>
+            ))}
+          </div>
+          <div style={{ fontSize:9, fontWeight:800, color:C.textMuted, textTransform:"uppercase",
+            letterSpacing:1, marginBottom:5 }}>Filter by Unit</div>
+          <div style={{ display:"flex", gap:4, flexWrap:"wrap", marginBottom:9 }}>
+            {UNIT_DEFS.map(u=>(
+              <FilterPill key={u.key} label={u.label} active={unitFilt===u.key} color={u.color}
+                onClick={()=>{setUnitFilt(p=>p===u.key?null:u.key);setCertFilt(null);}}/>
+            ))}
+          </div>
+          <div style={{ maxHeight:compact?220:310, overflowY:"auto", display:"flex", flexDirection:"column", gap:3 }}>
+            {filteredRoster.map(emp=>{
+              const onDuty   = onDutyIds.includes(emp.id);
+              const assigned = assignedSet.has(emp.id);
+              const absent   = !!emp.absence;
+              const ud       = unitDef(emp.unit);
+              return (
+                <div key={emp.id}
+                  draggable={!absent}
+                  onDragStart={ev=>onDragStart(ev,emp.id)}
+                  onDragEnd={onDragEnd}
+                  onClick={()=>!absent&&toggleOnDuty(emp.id)}
+                  style={{ display:"flex", alignItems:"center", gap:7, padding:"6px 9px",
+                    borderRadius:7, cursor:absent?"default":"pointer",
+                    background: absent ? C.bg1 : onDuty ? (ud?ud.bg:C.greenDim) : C.bg1,
+                    border:`1px solid ${absent?C.border:onDuty?(ud?ud.border:C.greenBorder):C.border}`,
+                    opacity:absent?.4:1, transition:"background .12s,border .12s", userSelect:"none" }}>
+                  {ud && !absent && <div style={{ width:3, height:24, borderRadius:2, background:ud.color }}/>}
+                  <div style={{ flex:1, minWidth:0 }}>
+                    <div style={{ fontSize:12, fontWeight:onDuty?700:400,
+                      color:absent?C.textMuted:onDuty?(ud?ud.text:C.green):C.text,
+                      whiteSpace:"nowrap", overflow:"hidden", textOverflow:"ellipsis" }}>
+                      {emp.name}
+                    </div>
+                    <div style={{ marginTop:3 }}>
+                      {absent ? <AbsenceBadge absKey={emp.absence}/> : <CertChips certs={emp.certs}/>}
+                    </div>
+                  </div>
+                  <div style={{ display:"flex", gap:4, alignItems:"center", flexShrink:0 }}>
+                    {ud && !absent && <UnitBadge unitKey={emp.unit} small/>}
+                    {!absent && (
+                      <span style={{ fontSize:16, fontWeight:700,
+                        color: onDuty ? (assigned?"#38bdf8":(ud?ud.text:C.green)) : C.textMuted,
+                        lineHeight:1 }}>
+                        {onDuty ? (assigned ? "📌" : "✓") : "+"}
+                      </span>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+            {filteredRoster.length===0 && (
+              <div style={{ color:C.textMuted, fontSize:12, padding:"16px 0", textAlign:"center" }}>No results</div>
+            )}
+          </div>
+        </div>
+ 
+        {/* Action buttons */}
+        {!compact && (
+          <div style={{ display:"flex", gap:8 }}>
+            <Btn onClick={doPrint} variant="secondary" style={{ flex:1, justifyContent:"center" }}>🖨 Print</Btn>
+            <Btn onClick={()=>setResetConf(true)} variant="danger" style={{ flex:1, justifyContent:"center" }}>↺ Reset</Btn>
+          </div>
+        )}
+        {compact && <Btn onClick={()=>setResetConf(true)} variant="danger" size="sm">↺ Reset Day</Btn>}
+      </div>
+ 
+      {/* ── RIGHT: Apparatus + Notes ── */}
+      <div style={{ display:"flex", flexDirection:"column", gap:16 }}>
+ 
+        {/* Recurring duties display */}
+        <RecurringDutiesPanel duties={duties}/>
+ 
+        {/* Apparatus drop zones */}
+        {stations.map(station=>{
+          const allUnitsOK  = station.units.every(u=>unitOK(u));
+          const someUnitsOK = station.units.some(u=>unitOK(u));
+          return (
+            <div key={station.id}
+              className={allUnitsOK?"staffed-card":""}
+              style={{ background: allUnitsOK
+                ? `linear-gradient(135deg,${C.staffedBg} 0%,#033d28 100%)`
+                : C.bg1,
+                border:`1px solid ${allUnitsOK?C.staffedBorder:station.color+"50"}`,
+                borderRadius:14, padding:16,
+                boxShadow: allUnitsOK ? C.staffedGlow : `0 0 0 1px ${station.color}20` }}>
+              <div style={{ display:"flex", alignItems:"center", gap:10, marginBottom:14 }}>
+                <div style={{ width:5, height:26, borderRadius:3, background:station.color,
+                  flexShrink:0, boxShadow:`0 0 8px ${station.color}60` }}/>
+                <span style={{ fontWeight:900, fontSize:16, color:C.text, flex:1, letterSpacing:.2 }}>{station.label}</span>
+                <span style={{ fontSize:11, fontWeight:800, padding:"4px 10px", borderRadius:8,
+                  background: allUnitsOK ? C.greenDim : someUnitsOK ? C.amberDim : C.bg2,
+                  color: allUnitsOK ? C.green : someUnitsOK ? C.amber : C.textMuted,
+                  border:`1px solid ${allUnitsOK?C.greenBorder:someUnitsOK?C.amberBorder:C.border}` }}>
+                  {allUnitsOK ? "✓ All Staffed" : someUnitsOK ? "Partial" : "Open"}
+                </span>
+              </div>
+              <div style={{ display:"grid", gridTemplateColumns:"repeat(auto-fill,minmax(190px,1fr))", gap:10 }}>
+                {station.units.map(unit=>{
+                  const ok = unitOK(unit);
+                  return (
+                    <div key={unit.id}
+                      style={{ background: ok ? C.staffedBg : C.bg0,
+                        border:`1px solid ${ok?C.staffedBorder:C.border}`,
+                        borderRadius:10, padding:12,
+                        boxShadow: ok ? "0 0 12px #34d39918" : "none",
+                        transition:"all .3s" }}>
+                      <div style={{ display:"flex", alignItems:"center", justifyContent:"space-between", marginBottom:8 }}>
+                        <span style={{ fontWeight:700, fontSize:12, color:ok?C.green:C.textSub }}>{unit.label}</span>
+                        <span style={{ fontSize:10, fontWeight:800,
+                          color:ok?C.green:C.textMuted,
+                          background:ok?C.greenDim:C.bg2,
+                          border:`1px solid ${ok?C.greenBorder:C.border}`,
+                          borderRadius:6, padding:"2px 7px" }}>
+                          {ok ? "✓ STAFFED" : "OPEN"}
+                        </span>
+                      </div>
+                      <div style={{ display:"flex", flexDirection:"column", gap:5 }}>
+                        {unit.slots.map(slot=>{
+                          const empId   = assignments[slot.id];
+                          const emp     = empId ? roster.find(e=>e.id===empId) : null; // null if deleted
+                          const ud      = emp ? unitDef(emp.unit) : null;
+                          const cd      = slot.requiredCert ? certDef(slot.requiredCert) : null;
+                          const hovering = dragOver===slot.id;
+                          return (
+                            <div key={slot.id}
+                              onDragOver={ev=>onSlotDragOver(ev,slot.id,slot)}
+                              onDragLeave={ev=>{if(!ev.currentTarget.contains(ev.relatedTarget))setDragOver(null);}}
+                              onDrop={ev=>onSlotDrop(ev,slot.id,slot)}
+                              style={{ display:"flex", alignItems:"center", gap:6 }}>
+                              <div style={{ flex:1,
+                                background: hovering ? C.bg4 : emp ? C.bg2 : C.bg1,
+                                border:`2px ${hovering?"dashed":"solid"} ${hovering?C.accent:emp?C.borderHi:C.border}`,
+                                borderRadius:8, padding:"7px 10px", minHeight:36,
+                                display:"flex", alignItems:"center", justifyContent:"space-between",
+                                transition:"all .12s",
+                                boxShadow: hovering ? `0 0 0 3px ${C.accent}30,0 4px 12px ${C.accent}20` : emp ? "none" : "inset 0 1px 4px #00000030",
+                                cursor: emp ? "default" : "copy" }}>
+                                {emp ? (
+                                  <div style={{ display:"flex", alignItems:"center", gap:6, minWidth:0 }}>
+                                    {ud && <div style={{ width:3, height:22, borderRadius:2, background:ud.color, flexShrink:0 }}/>}
+                                    <span style={{ fontSize:12, fontWeight:600, color:C.text,
+                                      whiteSpace:"nowrap", overflow:"hidden", textOverflow:"ellipsis" }}>
+                                      {emp.name}
+                                    </span>
+                                    {ud && <UnitBadge unitKey={emp.unit} small/>}
+                                  </div>
+                                ) : (
+                                  <span style={{ fontSize:11, color: hovering ? C.accent : C.textMuted,
+                                    fontWeight: hovering ? 700 : 400 }}>
+                                    {hovering ? "📥 Drop here" : (
+                                      <>
+                                        {slot.label}
+                                        {cd && <span style={{ color:cd.color, marginLeft:5, fontSize:10, fontWeight:700 }}>[{cd.label}]</span>}
+                                      </>
+                                    )}
+                                  </span>
+                                )}
+                              </div>
+                              {emp && (
+                                <Btn onClick={()=>requestClearSlot(slot.id, emp.name)} variant="danger" size="sm"
+                                  style={{ padding:"5px 9px" }}>✕</Btn>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          );
+        })}
+ 
+        {/* Notes panel — always at the bottom of the right column */}
+        <NotesPanel notes={notes} onChange={updateNotes}/>
+ 
+      </div>
+ 
+      {/* Removal confirmation */}
+      {confirmPending && (
+        <div style={{ position:"fixed", inset:0, zIndex:490,
+          display:"flex", alignItems:"center", justifyContent:"center" }}
+          onClick={()=>setConfirmPending(null)}>
+          <div onClick={e=>e.stopPropagation()}
+            style={{ background:C.bg2, border:`1px solid ${C.redBorder}`,
+              borderRadius:12, padding:"16px 20px", maxWidth:320, width:"90%",
+              boxShadow:"0 8px 40px #00000090, 0 0 0 1px #7f1d1d",
+              display:"flex", flexDirection:"column", gap:12 }}>
+            <div>
+              <div style={{ fontSize:13, fontWeight:800, color:C.red, marginBottom:4 }}>
+                {confirmPending.type==="offduty" ? "Remove from duty?" : "Remove from slot?"}
+              </div>
+              <div style={{ fontSize:12, color:C.textSub, lineHeight:1.5 }}>
+                <b style={{ color:C.text }}>{confirmPending.name}</b>
+                {confirmPending.type==="offduty"
+                  ? " will be removed from duty and unassigned from all trucks."
+                  : " will be removed from this slot but stays on duty."}
+              </div>
+            </div>
+            <div style={{ display:"flex", gap:8, justifyContent:"flex-end" }}>
+              <Btn onClick={()=>setConfirmPending(null)} variant="ghost" size="sm">Keep</Btn>
+              <Btn onClick={confirmRemove} variant="danger" size="sm">Yes, Remove</Btn>
+            </div>
+          </div>
+        </div>
+      )}
+ 
+      {resetConf && (
+        <Confirm msg="Clear all on-duty selections and assignments for this day?"
+          yesLabel="Reset Day" yesVariant="danger"
+          onYes={()=>{ onChange({...emptyDay()}); setResetConf(false); }}
+          onNo={()=>setResetConf(false)}/>
+      )}
+    </div>
+  );
+}
+ 
+// ════════════════════════════════════════════════════════════════════════════
+// TODAY TAB
+// ════════════════════════════════════════════════════════════════════════════
+function TodayTab({ roster, stations, dayState, onChange, anchor, duties, thresholds, rotations }) {
+  const today = todayStr();
+  const shiftUnit = getShiftUnit(anchor, today);
+  const shiftUD   = unitDef(shiftUnit);
+  return (
+    <div style={{padding:14}}>
+      <div style={{display:"flex",alignItems:"center",gap:12,marginBottom:14}}>
+        <div style={{flex:1}}>
+          <div style={{fontSize:13,fontWeight:700,color:C.text}}>{fmtDateLong(today)}</div>
+          <div style={{fontSize:11,color:shiftUD?.text,fontWeight:700,marginTop:2}}>{shiftUD?.label}</div>
+        </div>
+        {shiftUD&&<UnitBadge unitKey={shiftUnit}/>}
+      </div>
+      {rotations && rotations.length > 0 && (
+        <DayRotationPanel rotations={rotations} roster={roster} date={today}/>
+      )}
+      <DayBoard roster={roster} stations={stations} dayState={dayState} onChange={onChange}
+        shiftUnitKey={shiftUnit} duties={duties} thresholds={thresholds}/>
+    </div>
+  );
+}
+ 
+// ════════════════════════════════════════════════════════════════════════════
+// PLANNER TAB
+// ════════════════════════════════════════════════════════════════════════════
+function PlannerTab({ roster, stations, plannerDays, setPlannerDays, anchor, setAnchor, duties, thresholds, rotations }) {
+  const now = new Date();
+  const [viewYear,  setViewYear]  = useState(now.getFullYear());
+  const [viewMonth, setViewMonth] = useState(now.getMonth());
+  const [selected,  setSelected]  = useState(null);
+  const [copyConf,  setCopyConf]  = useState(null);
+  const [copyNoSrc, setCopyNoSrc] = useState(false);
+  const [resetConf, setResetConf] = useState(null);
+  const [editAnchor,setEditAnchor]= useState(false);
+ 
+  const calDays = useMemo(()=>getMonthShifts(viewYear,viewMonth,anchor),[viewYear,viewMonth,anchor]);
+ 
+  function getDayState(date) {
+    return plannerDays.find(d=>d.date===date) || {date,...emptyDay()};
+  }
+  function updateDay(date, state) {
+    const exists = plannerDays.find(d=>d.date===date);
+    const next = exists ? plannerDays.map(d=>d.date===date?{...state,date}:d) : [...plannerDays,{...state,date}];
+    setPlannerDays(next);
+  }
+  function resetDay(date) {
+    setPlannerDays(plannerDays.filter(d=>d.date!==date));
+    setResetConf(null); setSelected(null);
+  }
+  function copyToday(date) {
+    const src = plannerDays.filter(d=>d.date<date&&d.onDuty.length>0).sort((a,b)=>b.date.localeCompare(a.date))[0];
+    if(!src){ setCopyConf(null); setCopyNoSrc(true); return; }
+    updateDay(date,{onDuty:[...src.onDuty],assignments:{...src.assignments},notes:src.notes??""});
+    setCopyConf(null);
+  }
+ 
+  const prevMonth=()=>{ if(viewMonth===0){setViewYear(y=>y-1);setViewMonth(11);}else setViewMonth(m=>m-1); };
+  const nextMonth=()=>{ if(viewMonth===11){setViewYear(y=>y+1);setViewMonth(0);}else setViewMonth(m=>m+1); };
+  const monthName=new Date(viewYear,viewMonth,1).toLocaleDateString("en-US",{month:"long",year:"numeric"});
+ 
+  const selectedDayState = selected ? getDayState(selected) : null;
+  const selectedUnit     = selected ? getShiftUnit(anchor, selected) : null;
+  const tMin = thresholds?.min ?? 16;
+  const tMax = thresholds?.max ?? 20;
+ 
+  const firstDow   = new Date(viewYear,viewMonth,1).getDay();
+  const totalCells = Math.ceil((firstDow + calDays.length)/7)*7;
+  const cells = [];
+  for(let i=0;i<totalCells;i++){
+    const dayIdx=i-firstDow;
+    cells.push(dayIdx>=0&&dayIdx<calDays.length ? calDays[dayIdx] : null);
+  }
+ 
+  return (
+    <div style={{display:"flex",flexDirection:"column",minHeight:"calc(100vh - 62px)"}}>
+      <div style={{padding:16,overflowY:"auto"}}>
+        <div style={{display:"flex",alignItems:"center",gap:10,marginBottom:14}}>
+          <Btn onClick={prevMonth} variant="secondary" size="sm">‹</Btn>
+          <span style={{fontWeight:800,fontSize:16,flex:1,textAlign:"center"}}>{monthName}</span>
+          <Btn onClick={nextMonth} variant="secondary" size="sm">›</Btn>
+          <Btn onClick={()=>setEditAnchor(true)} variant="ghost" size="sm">⚙ Rotation</Btn>
+        </div>
+        <div style={{display:"grid",gridTemplateColumns:"repeat(7,1fr)",gap:4,marginBottom:4}}>
+          {["Sun","Mon","Tue","Wed","Thu","Fri","Sat"].map(d=>(
+            <div key={d} style={{textAlign:"center",fontSize:11,fontWeight:700,color:C.textMuted,padding:"4px 0"}}>{d}</div>
+          ))}
+        </div>
+        <div style={{display:"grid",gridTemplateColumns:"repeat(7,1fr)",gap:4}}>
+          {cells.map((day,i)=>{
+            if(!day) return <div key={i}/>;
+            const ud=unitDef(day.unit);
+            const ds=getDayState(day.date);
+            const hasData=ds.onDuty.length>0;
+            const countOK=ds.onDuty.length>=tMin&&ds.onDuty.length<=tMax;
+            const hasNotes=!!(ds.notes&&ds.notes.trim());
+            return (
+              <div key={day.date} onClick={()=>setSelected(day.date)}
+                style={{borderRadius:10,padding:"10px 8px",cursor:"pointer",minHeight:80,
+                  background:ud?.bg||C.bg2,
+                  border:`2px solid ${day.isToday?C.accent:(ud?.border||C.border)}`,
+                  boxShadow:day.isToday?`0 0 0 2px ${C.accent}40`:"none",
+                  transition:"all .12s",display:"flex",flexDirection:"column",gap:4,alignItems:"center"}}>
+                <div style={{fontSize:13,fontWeight:800,color:day.isToday?C.accent:(ud?ud.text:C.textMuted)}}>{day.day}</div>
+                <span style={{fontSize:10,fontWeight:800,color:ud?.text,background:ud?.color+"30",
+                  border:`1px solid ${ud?.border}`,borderRadius:4,padding:"2px 6px"}}>{ud?.label}</span>
+                {hasData
+                  ? <span style={{fontSize:10,fontWeight:700,color:countOK?C.green:C.amber}}>{ds.onDuty.length} on duty</span>
+                  : <span style={{fontSize:10,color:C.textMuted}}>tap to plan</span>}
+                {hasNotes && <span style={{fontSize:9,color:C.accentHov}}>📝</span>}
+                {rotations && rotations.length > 0 && (
+                  <div style={{display:"flex",gap:2,flexWrap:"wrap",justifyContent:"center"}}>
+                    {rotations.map(rot=>{
+                      const pos = getRotationEmpForDate(rot, day.date);
+                      if (!pos) return null;
+                      return (
+                        <span key={rot.id} title={`${rot.name}: ${pos.label}`}
+                          style={{width:6,height:6,borderRadius:"50%",background:rot.color,
+                            display:"inline-block",flexShrink:0}}/>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+        <div style={{display:"flex",gap:14,marginTop:16,flexWrap:"wrap"}}>
+          {UNIT_DEFS.map(u=>(
+            <span key={u.key} style={{display:"flex",alignItems:"center",gap:5,fontSize:11,color:u.text}}>
+              <span style={{width:10,height:10,borderRadius:2,background:u.color,display:"inline-block"}}/>
+              {u.label}
+            </span>
+          ))}
+          <span style={{fontSize:11,color:C.textMuted}}>📝 = has notes · Click any day to open full staffing board</span>
+        </div>
+      </div>
+ 
+      {/* Full-screen day modal */}
+      {selected && (
+        <div style={{position:"fixed",inset:0,background:"rgba(3,9,18,.92)",zIndex:450,
+          display:"flex",flexDirection:"column",backdropFilter:"blur(4px)"}}>
+          <div style={{background:C.bg2,borderBottom:`1px solid ${C.border}`,
+            padding:"12px 20px",display:"flex",alignItems:"center",gap:12,flexShrink:0,
+            boxShadow:"0 2px 16px #00000060"}}>
+            <div style={{flex:1}}>
+              <div style={{fontWeight:900,fontSize:16,color:C.text}}>{fmtDateLong(selected)}</div>
+              <div style={{fontSize:11,color:unitDef(selectedUnit)?.text,fontWeight:700,marginTop:2}}>
+                {unitDef(selectedUnit)?.label}
+              </div>
+            </div>
+            <div style={{display:"flex",gap:8,alignItems:"center"}}>
+              <Btn onClick={()=>setCopyConf(selected)} variant="secondary" size="sm">📋 Copy Previous</Btn>
+              <Btn onClick={()=>setResetConf(selected)} variant="danger" size="sm">↺ Reset</Btn>
+              <Btn onClick={()=>setSelected(null)} variant="ghost" size="sm" style={{fontSize:18,padding:"4px 10px"}}>✕</Btn>
+            </div>
+          </div>
+          <div style={{flex:1,overflowY:"auto",padding:16}}>
+            {rotations && rotations.length > 0 && (
+              <DayRotationPanel rotations={rotations} roster={roster} date={selected}/>
+            )}
+            <DayBoard roster={roster} stations={stations} dayState={selectedDayState}
+              onChange={state=>updateDay(selected,state)} shiftUnitKey={selectedUnit}
+              compact duties={duties} thresholds={thresholds}/>
+          </div>
+        </div>
+      )}
+ 
+      {editAnchor&&<RotationModal anchor={anchor} onSave={a=>{setAnchor(a);setEditAnchor(false);}} onClose={()=>setEditAnchor(false)}/>}
+      {copyConf&&(
+        <Confirm msg="Copy the most recently planned shift's roster and assignments to this day?"
+          yesLabel="Copy" yesVariant="primary" onYes={()=>copyToday(copyConf)} onNo={()=>setCopyConf(null)}/>
+      )}
+      {copyNoSrc&&(
+        <Modal title="Nothing to Copy" onClose={()=>setCopyNoSrc(false)} width={360}>
+          <p style={{margin:"0 0 16px",color:C.textSub,lineHeight:1.7,fontSize:14}}>
+            No previously planned shift found to copy from. Plan a shift on an earlier date first.
+          </p>
+          <div style={{display:"flex",justifyContent:"flex-end"}}>
+            <Btn onClick={()=>setCopyNoSrc(false)} variant="primary">OK</Btn>
+          </div>
+        </Modal>
+      )}
+      {resetConf&&(
+        <Confirm msg={`Reset all staffing for ${fmtDateShort(resetConf)}?`} yesLabel="Reset"
+          onYes={()=>resetDay(resetConf)} onNo={()=>setResetConf(null)}/>
+      )}
+    </div>
+  );
+}
+ 
+// ════════════════════════════════════════════════════════════════════════════
+// DAY ROTATION PANEL — shown on Today + Planner day view
+// ════════════════════════════════════════════════════════════════════════════
+function DayRotationPanel({ rotations, roster, date }) {
+  if (!rotations || rotations.length === 0) return null;
+  return (
+    <div style={{ background:C.bg1, border:`1px solid ${C.borderHi}`, borderRadius:12,
+      padding:"12px 14px", marginBottom:14 }}>
+      <div style={{ fontSize:11, fontWeight:800, color:C.textMuted, textTransform:"uppercase",
+        letterSpacing:1.2, marginBottom:10 }}>
+        🔄 Position Rotations — {fmtDateShort(date)}
+      </div>
+      <div style={{ display:"flex", flexDirection:"column", gap:6 }}>
+        {rotations.map(rot => {
+          const pos = getRotationEmpForDate(rot, date);
+          const emp = pos?.empId ? roster.find(e => e.id === pos.empId) : null;
+          const posIdx = getRotationSlotForDate(rot, date);
+          const totalPos = rot.positions.length;
+          // Find the actual next changeover day by scanning forward
+          let nextPos = null;
+          let nextEmp = null;
+          for (let d = 1; d <= rot.cycleDays; d++) {
+            const futureDate = new Date(date + "T12:00:00");
+            futureDate.setDate(futureDate.getDate() + d);
+            const futureDateStr = futureDate.toISOString().slice(0,10);
+            const futurePosIdx = getRotationSlotForDate(rot, futureDateStr);
+            if (futurePosIdx !== posIdx) {
+              nextPos = rot.positions[futurePosIdx] || null;
+              nextEmp = nextPos?.empId ? roster.find(e => e.id === nextPos.empId) : null;
+              break;
+            }
+          }
+ 
+          return (
+            <div key={rot.id} style={{ display:"flex", alignItems:"center", gap:10,
+              background:C.bg2, border:`1px solid ${rot.color}40`, borderRadius:9,
+              padding:"8px 12px" }}>
+              <div style={{ width:4, height:36, borderRadius:2, background:rot.color, flexShrink:0 }}/>
+              <div style={{ flex:1, minWidth:0 }}>
+                <div style={{ fontSize:11, fontWeight:800, color:rot.color, letterSpacing:.4,
+                  textTransform:"uppercase", marginBottom:2 }}>{rot.name}</div>
+                {pos ? (
+                  <div style={{ fontSize:13, fontWeight:700, color:C.text }}>
+                    {pos.label}
+                    {emp && (
+                      <span style={{ fontSize:11, fontWeight:500, color:C.textSub, marginLeft:6 }}>
+                        ({emp.name})
+                      </span>
+                    )}
+                  </div>
+                ) : (
+                  <div style={{ fontSize:12, color:C.textMuted }}>No position set</div>
+                )}
+              </div>
+              <div style={{ textAlign:"right", flexShrink:0 }}>
+                <div style={{ fontSize:10, color:C.textMuted, marginBottom:2 }}>
+                  Slot {(posIdx ?? 0) + 1} / {totalPos}
+                </div>
+                {nextPos && nextPos.id !== pos?.id && (
+                  <div style={{ fontSize:10, color:C.textMuted }}>
+                    Next: <span style={{ color:C.textSub, fontWeight:600 }}>
+                      {nextPos.label}{nextEmp ? ` (${nextEmp.name.split(",")[0]})` : ""}
+                    </span>
+                  </div>
+                )}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+ 
+// ════════════════════════════════════════════════════════════════════════════
+// ROTATIONS TAB — full management UI
+// ════════════════════════════════════════════════════════════════════════════
+const ROTATION_COLORS = [
+  "#f97316","#3b82f6","#22c55e","#a855f7","#ef4444",
+  "#06b6d4","#eab308","#ec4899","#14b8a6","#f43f5e",
+];
+ 
+function RotationsTab({ roster, rotations, setRotations }) {
+  const [editing, setEditing] = useState(null);  // rotation being edited
+  const [del,     setDel]     = useState(null);
+  const [preview, setPreview] = useState(null);  // rotation id to preview calendar
+ 
+  function saveRotation(rot) {
+    const exists = rotations.find(r => r.id === rot.id);
+    const next = exists
+      ? rotations.map(r => r.id === rot.id ? rot : r)
+      : [...rotations, rot];
+    setRotations(next);
+    setEditing(null);
+  }
+  function deleteRotation(id) {
+    setRotations(rotations.filter(r => r.id !== id));
+    setDel(null);
+  }
+ 
+  const today = todayStr();
+ 
+  return (
+    <div style={{ padding:14, maxWidth:860 }}>
+      <div style={{ display:"flex", alignItems:"center", justifyContent:"space-between", marginBottom:16 }}>
+        <div>
+          <div style={{ fontSize:18, fontWeight:900, color:C.text, marginBottom:2 }}>🔄 Position Rotations</div>
+          <div style={{ fontSize:12, color:C.textMuted, lineHeight:1.6 }}>
+            Set up recurring position assignments that loop on a customizable day cycle —
+            like Google Calendar repeating events. Each rotation shows on the Today board and Planner calendar.
+          </div>
+        </div>
+        <Btn onClick={()=>setEditing({
+          id: uid(),
+          name: "",
+          color: ROTATION_COLORS[rotations.length % ROTATION_COLORS.length],
+          cycleDays: 3,
+          anchorDate: today,
+          positions: [],
+        })} variant="primary">+ New Rotation</Btn>
+      </div>
+ 
+      {rotations.length === 0 && (
+        <div style={{ background:C.bg1, border:`2px dashed ${C.border}`, borderRadius:14,
+          padding:"40px 20px", textAlign:"center" }}>
+          <div style={{ fontSize:32, marginBottom:10 }}>🔄</div>
+          <div style={{ fontSize:14, fontWeight:700, color:C.textSub, marginBottom:6 }}>No rotations yet</div>
+          <div style={{ fontSize:12, color:C.textMuted, maxWidth:400, margin:"0 auto 20px", lineHeight:1.7 }}>
+            Rotations let you assign positions (like "Station Officer" or "EMS Lead") to cycle
+            through a list of people over a set number of days — automatically, forever.
+          </div>
+          <Btn onClick={()=>setEditing({
+            id:uid(), name:"", color:ROTATION_COLORS[0],
+            cycleDays:3, anchorDate:today, positions:[],
+          })} variant="primary">Create Your First Rotation</Btn>
+        </div>
+      )}
+ 
+      <div style={{ display:"flex", flexDirection:"column", gap:14 }}>
+        {rotations.map(rot => {
+          const todayPos = getRotationEmpForDate(rot, today);
+          const todayEmp = todayPos?.empId ? roster.find(e => e.id === todayPos.empId) : null;
+          const isPreview = preview === rot.id;
+          // build 14-day preview
+          const previewDays = [];
+          if (isPreview) {
+            for (let i = 0; i < 14; i++) {
+              const d = new Date(today + "T12:00:00");
+              d.setDate(d.getDate() + i);
+              const ds = d.toISOString().slice(0,10);
+              const pos = getRotationEmpForDate(rot, ds);
+              const emp = pos?.empId ? roster.find(e => e.id === pos.empId) : null;
+              previewDays.push({ date:ds, pos, emp, isToday:i===0 });
+            }
+          }
+ 
+          return (
+            <div key={rot.id} style={{ background:C.bg1, border:`1px solid ${rot.color}40`,
+              borderRadius:14, overflow:"hidden" }}>
+              {/* Header */}
+              <div style={{ display:"flex", alignItems:"center", gap:12,
+                padding:"12px 16px", borderBottom:`1px solid ${rot.color}20` }}>
+                <div style={{ width:5, height:40, borderRadius:3, background:rot.color, flexShrink:0 }}/>
+                <div style={{ flex:1, minWidth:0 }}>
+                  <div style={{ fontSize:15, fontWeight:900, color:C.text }}>{rot.name}</div>
+                  <div style={{ fontSize:11, color:C.textMuted, marginTop:2 }}>
+                    {rot.positions.length} position{rot.positions.length !== 1?"s":""} · 
+                    {" "}{rot.cycleDays}-day cycle · 
+                    {" "}loops every {rot.cycleDays} days
+                  </div>
+                </div>
+                {/* Today chip */}
+                <div style={{ background:`${rot.color}18`, border:`1px solid ${rot.color}50`,
+                  borderRadius:10, padding:"6px 12px", textAlign:"center", flexShrink:0 }}>
+                  <div style={{ fontSize:9, fontWeight:800, color:rot.color, letterSpacing:1,
+                    textTransform:"uppercase", marginBottom:2 }}>Today</div>
+                  <div style={{ fontSize:12, fontWeight:800, color:C.text }}>
+                    {todayPos ? todayPos.label : "—"}
+                  </div>
+                  {todayEmp && (
+                    <div style={{ fontSize:10, color:C.textSub }}>
+                      {todayEmp.name.split(",")[0]}
+                    </div>
+                  )}
+                </div>
+                <div style={{ display:"flex", gap:6, flexShrink:0 }}>
+                  <Btn onClick={()=>setPreview(isPreview ? null : rot.id)} variant="ghost" size="sm">
+                    {isPreview ? "▲ Hide" : "📅 Preview"}
+                  </Btn>
+                  <Btn onClick={()=>setEditing({...rot, positions: rot.positions.map(p=>({...p}))})} variant="secondary" size="sm">✎</Btn>
+                  <Btn onClick={()=>setDel(rot)} variant="danger" size="sm">✕</Btn>
+                </div>
+              </div>
+ 
+              {/* Position list */}
+              <div style={{ padding:"10px 16px", display:"flex", gap:6, flexWrap:"wrap" }}>
+                {rot.positions.map((pos, idx) => {
+                  const emp = pos.empId ? roster.find(e => e.id === pos.empId) : null;
+                  const active = getRotationSlotForDate(rot, today) === idx;
+                  return (
+                    <div key={pos.id} style={{ background: active ? `${rot.color}20` : C.bg2,
+                      border:`1px solid ${active ? rot.color : C.border}`,
+                      borderRadius:8, padding:"5px 10px", display:"flex",
+                      alignItems:"center", gap:6 }}>
+                      <span style={{ fontSize:10, fontWeight:800, color:active ? rot.color : C.textMuted,
+                        minWidth:16, textAlign:"center" }}>{idx+1}</span>
+                      <div>
+                        <div style={{ fontSize:12, fontWeight:700,
+                          color: active ? rot.color : C.text }}>{pos.label}</div>
+                        {emp && <div style={{ fontSize:10, color:C.textSub }}>{emp.name}</div>}
+                      </div>
+                      {active && <span style={{ fontSize:10, color:rot.color, fontWeight:800 }}>◀ today</span>}
+                    </div>
+                  );
+                })}
+              </div>
+ 
+              {/* 14-day preview */}
+              {isPreview && (
+                <div style={{ borderTop:`1px solid ${rot.color}20`, padding:"10px 16px" }}>
+                  <div style={{ fontSize:11, fontWeight:800, color:C.textMuted, letterSpacing:1,
+                    textTransform:"uppercase", marginBottom:8 }}>14-Day Preview</div>
+                  <div style={{ display:"grid", gridTemplateColumns:"repeat(7,1fr)", gap:4 }}>
+                    {previewDays.map(({date, pos, emp, isToday}) => (
+                      <div key={date} style={{ background: isToday ? `${rot.color}18` : C.bg2,
+                        border:`1px solid ${isToday ? rot.color : C.border}`,
+                        borderRadius:8, padding:"6px 8px", textAlign:"center" }}>
+                        <div style={{ fontSize:10, fontWeight:700,
+                          color: isToday ? rot.color : C.textMuted }}>
+                          {new Date(date+"T12:00:00").toLocaleDateString("en-US",{month:"short",day:"numeric"})}
+                        </div>
+                        <div style={{ fontSize:11, fontWeight:700,
+                          color: isToday ? rot.color : C.text, marginTop:2 }}>
+                          {pos ? pos.label : "—"}
+                        </div>
+                        {emp && (
+                          <div style={{ fontSize:9, color:C.textSub, marginTop:1 }}>
+                            {emp.name.split(",")[0]}
+                          </div>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </div>
+ 
+      {editing && (
+        <RotationEditorModal
+          rotation={editing}
+          roster={roster}
+          onSave={saveRotation}
+          onClose={()=>setEditing(null)}
+        />
+      )}
+      {del && (
+        <Confirm
+          msg={`Delete rotation "${del.name}"? This cannot be undone.`}
+          yesLabel="Delete" yesVariant="danger"
+          onYes={()=>deleteRotation(del.id)}
+          onNo={()=>setDel(null)}
+        />
+      )}
+    </div>
+  );
+}
+ 
+// ════════════════════════════════════════════════════════════════════════════
+// ROTATION EDITOR MODAL
+// ════════════════════════════════════════════════════════════════════════════
+function RotationEditorModal({ rotation, roster, onSave, onClose }) {
+  const [name,       setName]       = useState(rotation.name);
+  const [color,      setColor]      = useState(rotation.color);
+  const [cycleDays,  setCycleDays]  = useState(String(rotation.cycleDays));
+  const [anchorDate, setAnchorDate] = useState(rotation.anchorDate);
+  const [positions,  setPositions]  = useState(rotation.positions.map(p=>({...p})));
+  const [empSearch,  setEmpSearch]  = useState({});  // {posId: searchStr}
+ 
+  function addPosition() {
+    setPositions(p => [...p, { id:uid(), label:"", empId:null }]);
+  }
+  function removePosition(id) {
+    setPositions(p => p.filter(x => x.id !== id));
+  }
+  function updatePosition(id, field, val) {
+    // For label: keep empty string as-is. For empId: convert empty string to null.
+    const stored = field === "label" ? val : (val || null);
+    setPositions(p => p.map(x => x.id === id ? {...x, [field]: stored} : x));
+  }
+  function movePosition(id, dir) {
+    const idx = positions.findIndex(p => p.id === id);
+    if (idx < 0) return;
+    const next = [...positions];
+    const swap = idx + dir;
+    if (swap < 0 || swap >= next.length) return;
+    [next[idx], next[swap]] = [next[swap], next[idx]];
+    setPositions(next);
+  }
+ 
+  const cycleNum = parseInt(cycleDays, 10);
+  const cycleValid = !isNaN(cycleNum) && cycleNum >= 1 && cycleNum >= positions.length;
+  const valid = name.trim() && positions.length > 0 && cycleValid;
+ 
+  // Validation: cycleDays must be divisible by positions.length for even rotation
+  // But we allow any value — warn if not evenly divisible
+  const uneven = positions.length > 0 && cycleValid && cycleNum % positions.length !== 0;
+ 
+  function handleSave() {
+    if (!valid || !anchorDate) return;
+    onSave({
+      ...rotation,
+      name: name.trim(),
+      color,
+      cycleDays: cycleNum,
+      anchorDate,
+      positions,
+    });
+  }
+ 
+  const sortedRoster = [...roster].sort((a,b)=>a.name.localeCompare(b.name));
+ 
+  return (
+    <Modal title={rotation.name ? `Edit: ${rotation.name}` : "New Position Rotation"} onClose={onClose} width={580}>
+      <div style={{ display:"flex", flexDirection:"column", gap:18 }}>
+ 
+        {/* Name + Color */}
+        <div style={{ display:"flex", gap:12, alignItems:"flex-end" }}>
+          <div style={{ flex:1 }}>
+            <label style={base.lbl}>Rotation Name</label>
+            <input style={base.input} value={name}
+              onChange={e=>setName(e.target.value)}
+              placeholder="e.g. Station Officer, EMS Lead, Driver"/>
+          </div>
+          <div>
+            <label style={base.lbl}>Color</label>
+            <div style={{ display:"flex", gap:5, flexWrap:"wrap", alignItems:"center" }}>
+              {ROTATION_COLORS.map(c => (
+                <div key={c} onClick={()=>setColor(c)}
+                  style={{ width:24, height:24, borderRadius:5, background:c, cursor:"pointer",
+                    border:`3px solid ${color===c?"#fff":"transparent"}`, transition:"border .1s" }}/>
+              ))}
+              <input type="color" value={color} onChange={e=>setColor(e.target.value)}
+                style={{ width:28, height:28, padding:0, border:"none", background:"none", cursor:"pointer" }}/>
+            </div>
+          </div>
+        </div>
+ 
+        {/* Cycle configuration */}
+        <div style={{ background:C.bg2, border:`1px solid ${C.border}`, borderRadius:10, padding:14 }}>
+          <div style={{ fontSize:12, fontWeight:800, color:C.textSub, marginBottom:10, letterSpacing:.3 }}>
+            📆 Cycle Configuration
+          </div>
+          <div style={{ display:"flex", gap:16, flexWrap:"wrap", alignItems:"flex-start" }}>
+            <div>
+              <label style={base.lbl}>Total Cycle Length (days)</label>
+              <input style={{ ...base.input, width:110 }} type="number" min={1} max={365}
+                value={cycleDays} onChange={e=>setCycleDays(e.target.value)}/>
+              <div style={{ fontSize:10, color:C.textMuted, marginTop:4 }}>
+                Full loop repeats every {cycleNum || "?"} days
+              </div>
+            </div>
+            <div>
+              <label style={base.lbl}>Cycle Anchor Date</label>
+              <input type="date" style={{ ...base.input, width:170 }}
+                value={anchorDate} onChange={e=>setAnchorDate(e.target.value)}/>
+              <div style={{ fontSize:10, color:C.textMuted, marginTop:4 }}>
+                Position 1 starts on this date
+              </div>
+            </div>
+            <div style={{ flex:1, minWidth:180 }}>
+              <label style={base.lbl}>How it works</label>
+              <div style={{ fontSize:11, color:C.textMuted, lineHeight:1.7 }}>
+                {positions.length > 0 && cycleValid ? (
+                  <>Each position rotates every <b style={{color:C.textSub}}>
+                    {(cycleNum/positions.length).toFixed(1)} days
+                  </b> in a {cycleNum}-day loop.</>
+                ) : "Add positions below to see the schedule."}
+                {uneven && (
+                  <div style={{ color:C.amber, marginTop:4 }}>
+                    ⚠ Cycle ({cycleNum}) not evenly divisible by positions ({positions.length}) — 
+                    last position may have fewer days.
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
+ 
+        {/* Positions list */}
+        <div>
+          <div style={{ display:"flex", alignItems:"center", justifyContent:"space-between", marginBottom:10 }}>
+            <div>
+              <label style={base.lbl}>Positions in Rotation Order</label>
+              <div style={{ fontSize:11, color:C.textMuted }}>
+                Drag to reorder · Each person/label rotates in sequence
+              </div>
+            </div>
+            <Btn onClick={addPosition} variant="secondary" size="sm">+ Add Position</Btn>
+          </div>
+ 
+          {positions.length === 0 && (
+            <div style={{ background:C.bg2, border:`2px dashed ${C.border}`, borderRadius:8,
+              padding:"20px 0", textAlign:"center", color:C.textMuted, fontSize:12 }}>
+              No positions yet — add one above
+            </div>
+          )}
+ 
+          <div style={{ display:"flex", flexDirection:"column", gap:8 }}>
+            {positions.map((pos, idx) => {
+              const search = empSearch[pos.id] ?? "";
+              const matchRoster = sortedRoster.filter(e =>
+                !search || e.name.toLowerCase().includes(search.toLowerCase())
+              );
+              const assignedEmp = pos.empId ? roster.find(e => e.id === pos.empId) : null;
+ 
+              return (
+                <div key={pos.id} style={{ background:C.bg2, border:`1px solid ${C.border}`,
+                  borderRadius:10, padding:"10px 12px" }}>
+                  <div style={{ display:"flex", gap:8, alignItems:"flex-start" }}>
+                    {/* Reorder */}
+                    <div style={{ display:"flex", flexDirection:"column", gap:2, flexShrink:0, paddingTop:2 }}>
+                      <button onClick={()=>movePosition(pos.id,-1)} disabled={idx===0}
+                        style={{ background:"none", border:"none", cursor:idx===0?"default":"pointer",
+                          color:idx===0?C.textMuted:C.textSub, fontSize:13, padding:"0 3px", lineHeight:1 }}>▲</button>
+                      <span style={{ fontSize:10, color:C.textMuted, textAlign:"center", fontWeight:700 }}>{idx+1}</span>
+                      <button onClick={()=>movePosition(pos.id,1)} disabled={idx===positions.length-1}
+                        style={{ background:"none", border:"none",
+                          cursor:idx===positions.length-1?"default":"pointer",
+                          color:idx===positions.length-1?C.textMuted:C.textSub, fontSize:13, padding:"0 3px", lineHeight:1 }}>▼</button>
+                    </div>
+ 
+                    {/* Label */}
+                    <div style={{ flex:1, display:"flex", flexDirection:"column", gap:6 }}>
+                      <input style={base.input} value={pos.label}
+                        onChange={e=>updatePosition(pos.id,"label",e.target.value)}
+                        placeholder={`Position ${idx+1} label (e.g. Smith, Day Shift Lead)`}/>
+ 
+                      {/* Employee picker */}
+                      <div style={{ position:"relative" }}>
+                        {assignedEmp ? (
+                          <div style={{ display:"flex", alignItems:"center", gap:8,
+                            background:C.bg1, border:`1px solid ${color}60`, borderRadius:8,
+                            padding:"6px 10px" }}>
+                            <div style={{ width:3, height:20, borderRadius:2, background:color, flexShrink:0 }}/>
+                            <span style={{ fontSize:12, fontWeight:600, color:C.text, flex:1 }}>
+                              {assignedEmp.name}
+                            </span>
+                            <button onClick={()=>{
+                              updatePosition(pos.id,"empId",null);
+                              setEmpSearch(p=>({...p,[pos.id]:""}));
+                            }} style={{ background:"none", border:"none", color:C.textMuted,
+                              cursor:"pointer", fontSize:14, padding:"0 2px" }}>✕</button>
+                          </div>
+                        ) : (
+                          <div>
+                            <input style={{ ...base.input, fontSize:11 }}
+                              value={search}
+                              onChange={e=>setEmpSearch(p=>({...p,[pos.id]:e.target.value}))}
+                              placeholder="Link to roster member (optional) — search by name"/>
+                            {search && (
+                              <div style={{ position:"absolute", top:"100%", left:0, right:0, zIndex:200,
+                                background:C.bg2, border:`1px solid ${C.borderHi}`, borderRadius:8,
+                                maxHeight:160, overflowY:"auto", boxShadow:"0 8px 24px #00000060" }}>
+                                {matchRoster.slice(0,8).map(e => (
+                                  <div key={e.id} onClick={()=>{
+                                    updatePosition(pos.id,"empId",e.id);
+                                    setEmpSearch(p=>({...p,[pos.id]:""}));
+                                  }} style={{ padding:"7px 12px", cursor:"pointer", fontSize:12,
+                                    color:C.textSub, borderBottom:`1px solid ${C.border}` }}
+                                    onMouseEnter={ev=>ev.currentTarget.style.background=C.bg3}
+                                    onMouseLeave={ev=>ev.currentTarget.style.background="transparent"}>
+                                    {e.name}
+                                  </div>
+                                ))}
+                                {matchRoster.length === 0 && (
+                                  <div style={{ padding:"10px 12px", color:C.textMuted, fontSize:12 }}>
+                                    No match
+                                  </div>
+                                )}
+                              </div>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+ 
+                    <Btn onClick={()=>removePosition(pos.id)} variant="danger" size="sm"
+                      style={{ padding:"5px 9px", flexShrink:0, alignSelf:"flex-start" }}>✕</Btn>
+                  </div>
+ 
+                  {/* Day range chip */}
+                  {cycleValid && positions.length > 0 && (
+                    <div style={{ marginTop:6, fontSize:10, color:C.textMuted }}>
+                      Active on days {Math.floor(idx * cycleNum / positions.length)+1}–{Math.floor((idx+1) * cycleNum / positions.length)} of each {cycleNum}-day cycle
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+ 
+        {/* Live preview for today */}
+        {positions.length > 0 && cycleValid && anchorDate && (
+          <div style={{ background:`${color}10`, border:`1px solid ${color}40`, borderRadius:10, padding:12 }}>
+            <div style={{ fontSize:11, fontWeight:800, color:color, marginBottom:6, letterSpacing:.4, textTransform:"uppercase" }}>
+              Preview — who's up today
+            </div>
+            {(() => {
+              const tempRot = { id:"_preview", name, color, cycleDays:cycleNum, anchorDate, positions };
+              const pos = getRotationEmpForDate(tempRot, todayStr());
+              const emp = pos?.empId ? roster.find(e => e.id === pos.empId) : null;
+              return pos ? (
+                <div style={{ fontSize:13, fontWeight:700, color:C.text }}>
+                  {pos.label}
+                  {emp && <span style={{ fontSize:11, color:C.textSub, marginLeft:8 }}>({emp.name})</span>}
+                </div>
+              ) : <div style={{ fontSize:12, color:C.textMuted }}>Position not resolvable</div>;
+            })()}
+          </div>
+        )}
+ 
+        <div style={{ display:"flex", gap:10, justifyContent:"flex-end" }}>
+          <Btn onClick={onClose} variant="ghost">Cancel</Btn>
+          <Btn onClick={handleSave} variant="primary" disabled={!valid || !anchorDate}>
+            {rotation.name ? "Save Changes" : "Create Rotation"}
+          </Btn>
+        </div>
+      </div>
+    </Modal>
+  );
+}
+ 
+ 
+  const [date, setDate] = useState(anchor.date);
+  const [unit, setUnit] = useState(anchor.unit);
+  return (
+    <Modal title="⚙ Rotation Settings" onClose={onClose} width={380}>
+      <p style={{color:C.textSub,fontSize:13,marginTop:0,lineHeight:1.6}}>
+        Set a known reference point: pick a date and which unit was on duty that day at 0730.
+      </p>
+      <div style={{display:"flex",flexDirection:"column",gap:14}}>
+        <div>
+          <label style={base.lbl}>Reference Date</label>
+          <input type="date" style={base.input} value={date} onChange={e=>setDate(e.target.value)}/>
+        </div>
+        <div>
+          <label style={base.lbl}>Unit On Duty That Day</label>
+          <div style={{display:"flex",gap:8}}>
+            {UNIT_DEFS.map(u=>(
+              <button key={u.key} onClick={()=>setUnit(u.key)}
+                style={{flex:1,padding:"10px 8px",borderRadius:8,cursor:"pointer",fontWeight:800,fontSize:13,
+                  background:unit===u.key?u.bg:"transparent",color:unit===u.key?u.text:u.color,
+                  border:`2px solid ${unit===u.key?u.color:C.border}`,transition:"all .12s",
+                  boxShadow:unit===u.key?`0 0 12px ${u.color}40`:"none"}}>
+                {u.label}
+              </button>
+            ))}
+          </div>
+        </div>
+        <div style={{display:"flex",gap:10,justifyContent:"flex-end"}}>
+          <Btn onClick={onClose} variant="ghost">Cancel</Btn>
+          <Btn onClick={()=>onSave({date,unit})} variant="primary">Save Rotation</Btn>
+        </div>
+      </div>
+    </Modal>
+  );
+}
+ 
+// ════════════════════════════════════════════════════════════════════════════
+// ROSTER TAB
+// ════════════════════════════════════════════════════════════════════════════
+function RosterTab({ roster, setRoster }) {
+  const [q,        setQ]        = useState("");
+  const [certFilt, setCertFilt] = useState(null);
+  const [unitFilt, setUnitFilt] = useState(null);
+  const [absFilt,  setAbsFilt]  = useState(null);
+  const [editing,  setEditing]  = useState(null);
+  const [del,      setDel]      = useState(null);
+ 
+  const filtered = roster.filter(e=>{
+    if(q&&!e.name.toLowerCase().includes(q.toLowerCase())) return false;
+    if(certFilt&&!e.certs[certFilt]) return false;
+    if(unitFilt&&e.unit!==unitFilt) return false;
+    if(absFilt==="absent"&&!e.absence) return false;
+    if(absFilt==="available"&&e.absence) return false;
+    return true;
+  });
+ 
+  function saveEmp(emp) {
+    const next=emp.id&&roster.find(e=>e.id===emp.id)
+      ?roster.map(e=>e.id===emp.id?emp:e)
+      :[...roster,{...emp,id:uid()}].sort((a,b)=>a.name.localeCompare(b.name));
+    setRoster(next); setEditing(null);
+  }
+  function delEmp(id) { setRoster(roster.filter(e=>e.id!==id)); setDel(null); }
+  function quickAbsence(emp, absKey) {
+    setRoster(roster.map(e=>e.id===emp.id?{...e,absence:e.absence===absKey?null:absKey}:e));
+  }
+ 
+  const absentCount=roster.filter(e=>e.absence).length;
+ 
+  return (
+    <div style={{padding:14}}>
+      <div style={{display:"flex",gap:10,alignItems:"center",flexWrap:"wrap",marginBottom:14}}>
+        <input style={{...base.input,width:210}} placeholder="Search roster…" value={q} onChange={e=>setQ(e.target.value)}/>
+        <div style={{display:"flex",gap:5,flex:1,flexWrap:"wrap",alignItems:"center"}}>
+          <FilterPill label={`All (${roster.length})`}           active={!certFilt&&!unitFilt&&!absFilt} color={C.textSub}   onClick={()=>{setCertFilt(null);setUnitFilt(null);setAbsFilt(null);}}/>
+          <FilterPill label={`Available (${roster.length-absentCount})`} active={absFilt==="available"} color={C.green}   onClick={()=>{setAbsFilt(p=>p==="available"?null:"available");setCertFilt(null);setUnitFilt(null);}}/>
+          <FilterPill label={`Absent (${absentCount})`}         active={absFilt==="absent"}    color={C.red}    onClick={()=>{setAbsFilt(p=>p==="absent"?null:"absent");setCertFilt(null);setUnitFilt(null);}}/>
+          {CERT_DEFS.map(c=><FilterPill key={c.key} label={c.label} active={certFilt===c.key} color={c.color} onClick={()=>{setCertFilt(p=>p===c.key?null:c.key);setUnitFilt(null);setAbsFilt(null);}}/>)}
+          {UNIT_DEFS.map(u=><FilterPill key={u.key} label={u.label} active={unitFilt===u.key} color={u.color} onClick={()=>{setUnitFilt(p=>p===u.key?null:u.key);setCertFilt(null);setAbsFilt(null);}}/>)}
+        </div>
+        <Btn onClick={()=>setEditing({id:"",name:"",certs:{officer:false,operator:false,tillerman:false,paramedic:false,emt:false},unit:null,absence:null})} variant="primary">+ Add</Btn>
+      </div>
+      <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fill,minmax(290px,1fr))",gap:8}}>
+        {filtered.map(emp=>{
+          const ud=unitDef(emp.unit);
+          const ad=absenceDef(emp.absence);
+          return (
+            <div key={emp.id} style={{...base.card,display:"flex",gap:8,padding:"10px 13px",
+              borderColor:ad?ad.color+"50":ud?ud.border:C.border, opacity:ad?.75:1}}>
+              {ud&&!ad&&<div style={{width:4,height:"100%",minHeight:38,borderRadius:2,background:ud.color}}/>}
+              <div style={{flex:1,minWidth:0}}>
+                <div style={{fontWeight:700,fontSize:13,color:C.text,whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis"}}>{emp.name}</div>
+                <div style={{display:"flex",alignItems:"center",gap:5,marginTop:3,flexWrap:"wrap"}}>
+                  {ad?<AbsenceBadge absKey={emp.absence}/>:<CertChips certs={emp.certs}/>}
+                  {ud&&!ad&&<UnitBadge unitKey={emp.unit} small/>}
+                </div>
+                <div style={{display:"flex",gap:3,marginTop:6,flexWrap:"wrap"}}>
+                  {ABSENCE_DEFS.map(a=>(
+                    <button key={a.key} onClick={()=>quickAbsence(emp,a.key)}
+                      style={{background:emp.absence===a.key?a.color:C.bg1,color:emp.absence===a.key?"#fff":a.color,
+                        border:`1px solid ${a.color}50`,borderRadius:4,padding:"2px 6px",fontSize:10,cursor:"pointer",
+                        transition:"all .1s"}}>
+                      {a.icon} {a.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div style={{display:"flex",gap:5,flexShrink:0,alignSelf:"flex-start"}}>
+                <Btn onClick={()=>setEditing({...emp,certs:{...emp.certs}})} variant="secondary" size="sm">✎</Btn>
+                <Btn onClick={()=>setDel(emp)} variant="danger" size="sm">✕</Btn>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+      {editing&&<EmpModal emp={editing} onSave={saveEmp} onClose={()=>setEditing(null)}/>}
+      {del&&<Confirm msg={`Remove ${del.name}? This cannot be undone.`} onYes={()=>delEmp(del.id)} onNo={()=>setDel(null)}/>}
+    </div>
+  );
+}
+ 
+function EmpModal({ emp, onSave, onClose }) {
+  const [name,   setName]   = useState(emp.name);
+  const [certs,  setCerts]  = useState({...emp.certs});
+  const [unit,   setUnit]   = useState(emp.unit||null);
+  const [absence,setAbsence]= useState(emp.absence||null);
+  function toggle(k){ setCerts(p=>({...p,[k]:!p[k]})); }
+  function submit(){ if(!name.trim())return; onSave({...emp,name:name.trim(),certs,unit,absence}); }
+  return (
+    <Modal title={emp.id?`Edit: ${emp.name}`:"Add Personnel"} onClose={onClose} width={440}>
+      <div style={{display:"flex",flexDirection:"column",gap:16}}>
+        <div>
+          <label style={base.lbl}>Full Name (Last, First)</label>
+          <input style={base.input} value={name} onChange={e=>setName(e.target.value)} placeholder="Smith, John"/>
+        </div>
+        <div>
+          <label style={base.lbl}>Unit Assignment</label>
+          <div style={{display:"flex",gap:8}}>
+            <button onClick={()=>setUnit(null)} style={{flex:1,padding:"9px 6px",borderRadius:8,cursor:"pointer",fontWeight:700,fontSize:12,
+              background:!unit?C.bg4:"transparent",color:!unit?C.text:C.textMuted,border:`2px solid ${!unit?C.borderBright:C.border}`}}>None</button>
+            {UNIT_DEFS.map(u=>(
+              <button key={u.key} onClick={()=>setUnit(u.key)} style={{flex:1,padding:"9px 6px",borderRadius:8,cursor:"pointer",fontWeight:800,fontSize:13,
+                background:unit===u.key?u.bg:"transparent",color:unit===u.key?u.text:u.color,
+                border:`2px solid ${unit===u.key?u.color:C.border}`,transition:"all .12s",
+                boxShadow:unit===u.key?`0 0 12px ${u.color}40`:"none"}}>{u.label}</button>
+            ))}
+          </div>
+        </div>
+        <div>
+          <label style={base.lbl}>Absence / Status</label>
+          <div style={{display:"flex",gap:6,flexWrap:"wrap"}}>
+            <button onClick={()=>setAbsence(null)} style={{padding:"6px 12px",borderRadius:7,cursor:"pointer",fontWeight:700,fontSize:12,
+              background:!absence?C.bg4:"transparent",color:!absence?C.text:C.textMuted,border:`2px solid ${!absence?C.borderBright:C.border}`}}>None</button>
+            {ABSENCE_DEFS.map(a=>(
+              <button key={a.key} onClick={()=>setAbsence(a.key)} style={{padding:"6px 12px",borderRadius:7,cursor:"pointer",fontWeight:700,fontSize:12,
+                background:absence===a.key?a.color+"30":"transparent",color:absence===a.key?a.color:C.textSub,
+                border:`2px solid ${absence===a.key?a.color:C.border}`,transition:"all .12s"}}>
+                {a.icon} {a.label}
+              </button>
+            ))}
+          </div>
+        </div>
+        <div>
+          <label style={base.lbl}>Certifications</label>
+          <div style={{display:"flex",flexDirection:"column",gap:6}}>
+            {CERT_DEFS.map(c=>(
+              <div key={c.key} onClick={()=>toggle(c.key)}
+                style={{display:"flex",alignItems:"center",gap:12,padding:"9px 13px",borderRadius:9,cursor:"pointer",
+                  background:certs[c.key]?c.color+"18":C.bg1,border:`1px solid ${certs[c.key]?c.color+"60":C.border}`,
+                  transition:"all .12s",boxShadow:certs[c.key]?`0 0 8px ${c.color}30`:"none"}}>
+                <div style={{width:20,height:20,borderRadius:5,background:certs[c.key]?c.color:C.bg3,
+                  display:"flex",alignItems:"center",justifyContent:"center",flexShrink:0}}>
+                  {certs[c.key]&&<span style={{color:"#fff",fontSize:12,fontWeight:800}}>✓</span>}
+                </div>
+                <span style={{fontWeight:700,fontSize:13,color:certs[c.key]?c.color:C.textSub}}>{c.label}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+        <div style={{display:"flex",gap:10,justifyContent:"flex-end",paddingTop:4}}>
+          <Btn onClick={onClose} variant="ghost">Cancel</Btn>
+          <Btn onClick={submit} variant="primary" disabled={!name.trim()}>{emp.id?"Save Changes":"Add Personnel"}</Btn>
+        </div>
+      </div>
+    </Modal>
+  );
+}
+ 
+// ════════════════════════════════════════════════════════════════════════════
+// STATIONS TAB
+// ════════════════════════════════════════════════════════════════════════════
+function StationsTab({ stations, setStations }) {
+  const [editSt,   setEditSt]   = useState(null);
+  const [editUnit, setEditUnit] = useState(null);
+  const [confirm,  setConfirm]  = useState(null);
+ 
+  function saveSt(st) {
+    const next=stations.find(s=>s.id===st.id)?stations.map(s=>s.id===st.id?st:s):[...stations,st];
+    setStations(next); setEditSt(null);
+  }
+  function delSt(id) { setStations(stations.filter(s=>s.id!==id)); setConfirm(null); }
+  function saveUnit(stId,unit) {
+    const next=stations.map(s=>{
+      if(s.id!==stId) return s;
+      return {...s,units:s.units.find(u=>u.id===unit.id)?s.units.map(u=>u.id===unit.id?unit:u):[...s.units,unit]};
+    });
+    setStations(next); setEditUnit(null);
+  }
+  function delUnit(stId,uid2) {
+    setStations(stations.map(s=>s.id!==stId?s:{...s,units:s.units.filter(u=>u.id!==uid2)}));
+    setConfirm(null);
+  }
+ 
+  return (
+    <div style={{padding:14}}>
+      <div style={{display:"flex",justifyContent:"flex-end",marginBottom:14}}>
+        <Btn onClick={()=>setEditSt({id:uid(),label:"",color:"#6366f1",units:[]})} variant="primary">+ Add Station</Btn>
+      </div>
+      <div style={{display:"flex",flexDirection:"column",gap:14}}>
+        {stations.map(st=>(
+          <div key={st.id} style={{...base.card,borderColor:st.color+"60"}}>
+            <div style={{display:"flex",alignItems:"center",gap:8,marginBottom:12}}>
+              <div style={{width:4,height:22,borderRadius:2,background:st.color,flexShrink:0}}/>
+              <span style={{fontWeight:800,fontSize:15,flex:1}}>{st.label}</span>
+              <Btn onClick={()=>setEditSt({...st,units:[...st.units]})} variant="secondary" size="sm">✎ Edit</Btn>
+              <Btn onClick={()=>setConfirm({type:"station",id:st.id,label:st.label})} variant="danger" size="sm">✕</Btn>
+            </div>
+            <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fill,minmax(230px,1fr))",gap:8}}>
+              {st.units.map(unit=>(
+                <div key={unit.id} style={{background:C.bg1,border:`1px solid ${C.border}`,borderRadius:8,padding:10}}>
+                  <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",marginBottom:6}}>
+                    <span style={{fontWeight:700,fontSize:12}}>{unit.label}</span>
+                    <div style={{display:"flex",gap:5}}>
+                      <Btn onClick={()=>setEditUnit({stId:st.id,unit:{...unit,slots:unit.slots.map(s=>({...s}))}})} variant="secondary" size="sm">✎</Btn>
+                      <Btn onClick={()=>setConfirm({type:"unit",stId:st.id,unitId:unit.id,label:unit.label})} variant="danger" size="sm">✕</Btn>
+                    </div>
+                  </div>
+                  <div style={{fontSize:10,color:C.textMuted,marginBottom:6}}>Min staffing: {unit.minSlots}</div>
+                  {unit.slots.map(sl=>(
+                    <div key={sl.id} style={{display:"flex",alignItems:"center",justifyContent:"space-between",fontSize:11,color:C.textSub,padding:"2px 0"}}>
+                      <span>{sl.label}</span>
+                      {sl.requiredCert&&<span style={{background:certDef(sl.requiredCert)?.color+"20",color:certDef(sl.requiredCert)?.color,borderRadius:3,padding:"1px 5px",fontSize:9,fontWeight:700}}>{sl.requiredCert}</span>}
+                    </div>
+                  ))}
+                </div>
+              ))}
+            </div>
+            <div style={{marginTop:10}}>
+              <Btn onClick={()=>setEditUnit({stId:st.id,unit:{id:uid(),label:"",minSlots:1,slots:[]}})} variant="secondary" size="sm">+ Add Apparatus</Btn>
+            </div>
+          </div>
+        ))}
+      </div>
+      {editSt&&<StModal st={editSt} onSave={saveSt} onClose={()=>setEditSt(null)}/>}
+      {editUnit&&<UnitModal stId={editUnit.stId} unit={editUnit.unit} onSave={saveUnit} onClose={()=>setEditUnit(null)}/>}
+      {confirm?.type==="station"&&<Confirm msg={`Delete "${confirm.label}" and all its apparatus?`} onYes={()=>delSt(confirm.id)} onNo={()=>setConfirm(null)}/>}
+      {confirm?.type==="unit"&&<Confirm msg={`Delete "${confirm.label}"?`} onYes={()=>delUnit(confirm.stId,confirm.unitId)} onNo={()=>setConfirm(null)}/>}
+    </div>
+  );
+}
+ 
+function StModal({ st, onSave, onClose }) {
+  const [label,setLabel]=useState(st.label);
+  const [color,setColor]=useState(st.color);
+  const PRESETS=["#dc2626","#2563eb","#059669","#d97706","#7c3aed","#db2777","#0891b2","#4f46e5"];
+  return (
+    <Modal title={st.label?"Edit Station":"New Station"} onClose={onClose} width={360}>
+      <div style={{display:"flex",flexDirection:"column",gap:14}}>
+        <div>
+          <label style={base.lbl}>Station Name</label>
+          <input style={base.input} value={label} onChange={e=>setLabel(e.target.value)} placeholder="Station XX"/>
+        </div>
+        <div>
+          <label style={base.lbl}>Color</label>
+          <div style={{display:"flex",gap:7,flexWrap:"wrap",alignItems:"center"}}>
+            {PRESETS.map(c=><div key={c} onClick={()=>setColor(c)} style={{width:28,height:28,borderRadius:6,background:c,cursor:"pointer",border:`3px solid ${color===c?"#fff":"transparent"}`,transition:"border .1s"}}/>)}
+            <input type="color" value={color} onChange={e=>setColor(e.target.value)} style={{width:32,height:32,padding:0,border:"none",background:"none",cursor:"pointer"}}/>
+          </div>
+        </div>
+        <div style={{display:"flex",gap:10,justifyContent:"flex-end"}}>
+          <Btn onClick={onClose} variant="ghost">Cancel</Btn>
+          <Btn onClick={()=>{if(!label.trim())return;onSave({...st,label:label.trim(),color});}} variant="primary">Save</Btn>
+        </div>
+      </div>
+    </Modal>
+  );
+}
+ 
+function UnitModal({ stId, unit, onSave, onClose }) {
+  const [label,setLabel]=useState(unit.label);
+  const [minS, setMin]  =useState(unit.minSlots??1);
+  const [slots,setSlots]=useState(unit.slots.map(s=>({...s})));
+  function addSlot() { setSlots(p=>[...p,{id:uid(),label:"",requiredCert:null}]); }
+  function remSlot(id) { setSlots(p=>p.filter(s=>s.id!==id)); }
+  function updSlot(id,f,v) { setSlots(p=>p.map(s=>s.id===id?{...s,[f]:v||null}:s)); }
+  function submit() { if(!label.trim())return; onSave(stId,{...unit,label:label.trim(),minSlots:Number(minS),slots}); }
+  return (
+    <Modal title={unit.label?"Edit: "+unit.label:"New Apparatus"} onClose={onClose} width={500}>
+      <div style={{display:"flex",flexDirection:"column",gap:14}}>
+        <div style={{display:"flex",gap:10}}>
+          <div style={{flex:1}}>
+            <label style={base.lbl}>Unit Name</label>
+            <input style={base.input} value={label} onChange={e=>setLabel(e.target.value)} placeholder="Engine 22"/>
+          </div>
+          <div style={{width:110}}>
+            <label style={base.lbl}>Min to Staff</label>
+            <input style={base.input} type="number" min={0} max={20} value={minS} onChange={e=>setMin(e.target.value)}/>
+          </div>
+        </div>
+        <div>
+          <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",marginBottom:8}}>
+            <label style={base.lbl}>Positions</label>
+            <Btn onClick={addSlot} variant="secondary" size="sm">+ Add Position</Btn>
+          </div>
+          {slots.length===0&&<div style={{fontSize:12,color:C.textMuted,padding:"4px 0"}}>No positions yet.</div>}
+          <div style={{display:"flex",flexDirection:"column",gap:7}}>
+            {slots.map((sl)=>(
+              <div key={sl.id} style={{display:"flex",gap:7,alignItems:"center"}}>
+                <input style={{...base.input,flex:1}} value={sl.label} onChange={e=>updSlot(sl.id,"label",e.target.value)} placeholder="Position label"/>
+                <select style={{...base.input,width:130}} value={sl.requiredCert||""} onChange={e=>updSlot(sl.id,"requiredCert",e.target.value)}>
+                  <option value="">Any</option>
+                  {CERT_DEFS.map(c=><option key={c.key} value={c.key}>{c.label}</option>)}
+                </select>
+                <Btn onClick={()=>remSlot(sl.id)} variant="danger" size="sm" style={{padding:"5px 9px"}}>✕</Btn>
+              </div>
+            ))}
+          </div>
+        </div>
+        <div style={{display:"flex",gap:10,justifyContent:"flex-end"}}>
+          <Btn onClick={onClose} variant="ghost">Cancel</Btn>
+          <Btn onClick={submit} variant="primary" disabled={!label.trim()}>Save</Btn>
+        </div>
+      </div>
+    </Modal>
+  );
+}
+ 
+// ════════════════════════════════════════════════════════════════════════════
+// SETTINGS TAB — thresholds + recurring duties
+// ════════════════════════════════════════════════════════════════════════════
+function SettingsTab({ thresholds, setThresholds, duties, setDuties }) {
+  const [tMin, setTMin] = useState(String(thresholds.min));
+  const [tMax, setTMax] = useState(String(thresholds.max));
+  const [saved, setSaved] = useState(false);
+ 
+  // Duties editing
+  const [editDuty,  setEditDuty]  = useState(null); // { id, title, assignedTo } or new
+  const [delDuty,   setDelDuty]   = useState(null);
+ 
+  function saveThresholds() {
+    const mn = parseInt(tMin,10), mx = parseInt(tMax,10);
+    if(isNaN(mn)||isNaN(mx)||mn<1||mx<mn) return;
+    setThresholds({ min:mn, max:mx });
+    setSaved(true);
+    setTimeout(()=>setSaved(false),2000);
+  }
+ 
+  function saveDuty(duty) {
+    if (!duty.title.trim()) return;
+    const next = duty.id && duties.find(d=>d.id===duty.id)
+      ? duties.map(d=>d.id===duty.id?duty:d)
+      : [...duties, {...duty, id:uid()}];
+    setDuties(next);
+    setEditDuty(null);
+  }
+ 
+  function deleteDuty(id) {
+    setDuties(duties.filter(d=>d.id!==id));
+    setDelDuty(null);
+  }
+ 
+  function moveDuty(id, dir) {
+    const idx = duties.findIndex(d=>d.id===id);
+    if(idx<0) return;
+    const next = [...duties];
+    const swap = idx+dir;
+    if(swap<0||swap>=next.length) return;
+    [next[idx],next[swap]] = [next[swap],next[idx]];
+    setDuties(next);
+  }
+ 
+  return (
+    <div style={{padding:14,maxWidth:700}}>
+ 
+      {/* ── Staffing Thresholds ── */}
+      <div style={{...base.card,marginBottom:20}}>
+        <div style={{fontSize:14,fontWeight:800,color:C.text,marginBottom:4}}>
+          📊 Staffing Thresholds
+        </div>
+        <div style={{fontSize:12,color:C.textMuted,marginBottom:16,lineHeight:1.6}}>
+          The "valid" range shown on the Today and Planner boards. Default is 16–20.
+        </div>
+        <div style={{display:"flex",gap:16,alignItems:"flex-end",flexWrap:"wrap"}}>
+          <div>
+            <label style={base.lbl}>Minimum Staffing</label>
+            <input style={{...base.input,width:100}} type="number" min={1} max={50} value={tMin}
+              onChange={e=>{setTMin(e.target.value);setSaved(false);}}/>
+          </div>
+          <div>
+            <label style={base.lbl}>Maximum Staffing</label>
+            <input style={{...base.input,width:100}} type="number" min={1} max={99} value={tMax}
+              onChange={e=>{setTMax(e.target.value);setSaved(false);}}/>
+          </div>
+          <div style={{display:"flex",alignItems:"center",gap:10}}>
+            <Btn onClick={saveThresholds} variant="primary">Save Thresholds</Btn>
+            {saved && <span style={{color:C.green,fontSize:12,fontWeight:700}}>✓ Saved</span>}
+          </div>
+        </div>
+        {/* Preview badge */}
+        <div style={{marginTop:14,display:"flex",gap:10,alignItems:"center"}}>
+          <span style={{fontSize:12,color:C.textMuted}}>Preview:</span>
+          <span style={{background:C.greenDim,color:C.green,border:`1px solid ${C.greenBorder}`,
+            borderRadius:8,padding:"4px 12px",fontSize:12,fontWeight:700}}>
+            ✓ VALID — {tMin}–{tMax} on duty
+          </span>
+        </div>
+      </div>
+ 
+      {/* ── Recurring Duties ── */}
+      <div style={{...base.card}}>
+        <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",marginBottom:4}}>
+          <div style={{fontSize:14,fontWeight:800,color:C.text}}>🔁 Recurring Duties</div>
+          <Btn onClick={()=>setEditDuty({id:"",title:"",assignedTo:""})} variant="primary" size="sm">+ Add Duty</Btn>
+        </div>
+        <div style={{fontSize:12,color:C.textMuted,marginBottom:16,lineHeight:1.6}}>
+          These duties auto-appear on every shift board and print on the staffing sheet.
+          Use them for standing assignments, weekly tasks, or recurring reminders.
+        </div>
+ 
+        {duties.length===0 && (
+          <div style={{background:C.bg2,border:`1px solid ${C.border}`,borderRadius:8,
+            padding:"20px 0",textAlign:"center",color:C.textMuted,fontSize:13}}>
+            No recurring duties yet. Add one above.
+          </div>
+        )}
+ 
+        <div style={{display:"flex",flexDirection:"column",gap:8}}>
+          {duties.map((d,i)=>(
+            <div key={d.id} style={{display:"flex",gap:10,alignItems:"center",
+              background:C.bg2,border:`1px solid ${C.border}`,borderRadius:10,padding:"10px 14px"}}>
+              {/* Reorder controls */}
+              <div style={{display:"flex",flexDirection:"column",gap:2,flexShrink:0}}>
+                <button onClick={()=>moveDuty(d.id,-1)} disabled={i===0}
+                  style={{background:"none",border:"none",color:i===0?C.textMuted:C.textSub,cursor:i===0?"default":"pointer",
+                    fontSize:12,padding:"0 2px",lineHeight:1}}>▲</button>
+                <button onClick={()=>moveDuty(d.id,1)} disabled={i===duties.length-1}
+                  style={{background:"none",border:"none",color:i===duties.length-1?C.textMuted:C.textSub,
+                    cursor:i===duties.length-1?"default":"pointer",fontSize:12,padding:"0 2px",lineHeight:1}}>▼</button>
+              </div>
+              <div style={{flex:1,minWidth:0}}>
+                <div style={{fontSize:13,fontWeight:700,color:C.text}}>{d.title}</div>
+                {d.assignedTo && (
+                  <div style={{fontSize:11,color:C.textSub,marginTop:2}}>{d.assignedTo}</div>
+                )}
+              </div>
+              <Btn onClick={()=>setEditDuty({...d})} variant="secondary" size="sm">✎</Btn>
+              <Btn onClick={()=>setDelDuty(d)} variant="danger" size="sm">✕</Btn>
+            </div>
+          ))}
+        </div>
+      </div>
+ 
+      {/* Duty editor modal */}
+      {editDuty && (
+        <Modal title={editDuty.id?"Edit Duty":"Add Recurring Duty"} onClose={()=>setEditDuty(null)} width={420}>
+          <div style={{display:"flex",flexDirection:"column",gap:16}}>
+            <div>
+              <label style={base.lbl}>Duty Title</label>
+              <input style={base.input} value={editDuty.title}
+                onChange={e=>setEditDuty(p=>({...p,title:e.target.value}))}
+                placeholder="e.g. Hose testing — Station 22"/>
+            </div>
+            <div>
+              <label style={base.lbl}>Assigned To / Notes (optional)</label>
+              <input style={base.input} value={editDuty.assignedTo ?? ""}
+                onChange={e=>setEditDuty(p=>({...p,assignedTo:e.target.value}))}
+                placeholder="e.g. Engine 22 crew, or leave blank"/>
+            </div>
+            <div style={{display:"flex",gap:10,justifyContent:"flex-end"}}>
+              <Btn onClick={()=>setEditDuty(null)} variant="ghost">Cancel</Btn>
+              <Btn onClick={()=>saveDuty(editDuty)} variant="primary" disabled={!editDuty.title.trim()}>
+                {editDuty.id?"Save Changes":"Add Duty"}
+              </Btn>
+            </div>
+          </div>
+        </Modal>
+      )}
+ 
+      {delDuty && (
+        <Confirm msg={`Remove "${delDuty.title}" from recurring duties?`}
+          yesLabel="Remove" yesVariant="danger"
+          onYes={()=>deleteDuty(delDuty.id)} onNo={()=>setDelDuty(null)}/>
+      )}
+    </div>
+  );
+}
+ 
+// ════════════════════════════════════════════════════════════════════════════
+// UNIT SELECTOR
+// ════════════════════════════════════════════════════════════════════════════
+function UnitSelector({ onSelect }) {
+  return (
+    <div style={{ fontFamily:"'Inter',system-ui,sans-serif", background:C.bg0,
+      minHeight:"100vh", display:"flex", flexDirection:"column",
+      alignItems:"center", justifyContent:"center", padding:24 }}>
+      <div style={{ marginBottom:8 }}>
+        <span style={{ fontFamily:"monospace", fontWeight:900, fontSize:28,
+          color:C.accent, letterSpacing:6, textShadow:`0 0 30px ${C.accent}60` }}>
+          HHFD
+        </span>
+      </div>
+      <div style={{ fontSize:13, color:C.textMuted, fontWeight:600,
+        letterSpacing:2, marginBottom:48, textTransform:"uppercase" }}>
+        Daily Staffing App
+      </div>
+      <div style={{ fontSize:18, fontWeight:800, color:C.text, marginBottom:10, textAlign:"center" }}>
+        Which unit are you?
+      </div>
+      <div style={{ fontSize:12, color:C.textMuted, marginBottom:32, textAlign:"center" }}>
+        Your data stays completely separate from the other units.
+      </div>
+      <div style={{ display:"flex", gap:16, flexWrap:"wrap", justifyContent:"center" }}>
+        {UNIT_DEFS.map(u => (
+          <button key={u.key} onClick={()=>onSelect(u.key)}
+            style={{ background:`linear-gradient(135deg,${u.bg},${u.border})`,
+              color:u.text, border:`2px solid ${u.color}`,
+              borderRadius:16, padding:"28px 40px", cursor:"pointer",
+              fontSize:20, fontWeight:900, letterSpacing:1,
+              boxShadow:`0 8px 32px ${u.color}40, inset 0 1px 0 #ffffff15`,
+              transition:"all .18s", minWidth:140, textAlign:"center",
+              display:"flex", flexDirection:"column", alignItems:"center", gap:8 }}>
+            <span style={{ fontSize:32 }}>
+              {u.key==="1" ? "🟢" : u.key==="2" ? "🔵" : "🔴"}
+            </span>
+            <span>{u.label}</span>
+          </button>
+        ))}
+      </div>
+      <div style={{ marginTop:48, fontSize:11, color:C.textMuted, textAlign:"center",
+        maxWidth:380, lineHeight:1.6 }}>
+        You can switch units at any time using the button in the top-right corner of the app.
+        Each unit's shifts, roster selections, and planner data are stored separately.
+      </div>
+    </div>
+  );
+}
+ 
+// ════════════════════════════════════════════════════════════════════════════
+// ROOT
+// ════════════════════════════════════════════════════════════════════════════
+function App() {
+  const [activeUnit, setActiveUnit] = useState(()=>load("hhfd_active_unit", null));
+  return (
+    <div>
+      <GlobalStyles/>
+      {!activeUnit
+        ? <UnitSelector onSelect={u=>{ save("hhfd_active_unit",u); setActiveUnit(u); }}/>
+        : <AppShell key={activeUnit} unitKey={activeUnit}
+            onSwitchUnit={()=>{ save("hhfd_active_unit",null); setActiveUnit(null); }}/>
+      }
+    </div>
+  );
+}
+ 
+function AppShell({ unitKey, onSwitchUnit }) {
+  const K  = (k) => `${k}_u${unitKey}`;
+  const ud = unitDef(unitKey);
+ 
+  const [roster,      setRoster]      = useState(()=>load(K("hhfd_roster"),      DEFAULT_ROSTER));
+  const [stations,    setStations]    = useState(()=>load(K("hhfd_stations"),    DEFAULT_STATIONS));
+  const [todayState,  setTodayState]  = useState(()=>load(K("hhfd_today"),       emptyDay()));
+  const [plannerDays, setPlannerDays] = useState(()=>load(K("hhfd_planner"),     []));
+  const [anchor,      setAnchor]      = useState(()=>load(K("hhfd_anchor"),      getDefaultAnchor()));
+  const [thresholds,  setThresholds]  = useState(()=>load(K("hhfd_thresholds"),  DEFAULT_THRESHOLDS));
+  const [duties,      setDuties]      = useState(()=>load(K("hhfd_duties"),      DEFAULT_DUTIES));
+  const [rotations,   setRotations]   = useState(()=>load(K("hhfd_rotations"),   DEFAULT_ROTATIONS));
+  const [tab,         setTab]         = useState("today");
+  const [confirmSwitch, setConfirmSwitch] = useState(false);
+ 
+  function handleTodayChange(state)   { setTodayState(state);    save(K("hhfd_today"),      state); }
+  function handleRosterChange(r)      { setRoster(r);            save(K("hhfd_roster"),     r); }
+  function handleStationsChange(s)    { setStations(s);          save(K("hhfd_stations"),   s); }
+  function handleAnchorChange(a)      { setAnchor(a);            save(K("hhfd_anchor"),     a); }
+  function handlePlannerChange(p)     { setPlannerDays(p);       save(K("hhfd_planner"),    p); }
+  function handleThresholdsChange(t)  { setThresholds(t);        save(K("hhfd_thresholds"), t); }
+  function handleDutiesChange(d)      { setDuties(d);            save(K("hhfd_duties"),     d); }
+  function handleRotationsChange(r)   { setRotations(r);         save(K("hhfd_rotations"),  r); }
+ 
+  const TABS = [
+    { id:"today",     label:"🗓 Today"      },
+    { id:"planner",   label:"📅 Planner"    },
+    { id:"rotations", label:"🔄 Rotations"  },
+    { id:"roster",    label:"👥 Roster"     },
+    { id:"stations",  label:"🚒 Apparatus"  },
+    { id:"settings",  label:"⚙ Settings"   },
+  ];
+ 
+  return (
+    <div style={base.app}>
+      <div style={base.hdr}>
+        <span style={base.logo}>HHFD</span>
+        <nav style={{ display:"flex", gap:6, flex:1, overflowX:"auto" }}>
+          {TABS.map(t=>{
+            const active = tab===t.id;
+            return (
+              <button key={t.id} onClick={()=>setTab(t.id)} style={{
+                background: active ? `linear-gradient(135deg,#f97316,#ea580c)` : C.bg2,
+                color: active ? "#fff" : C.textSub,
+                border: `1px solid ${active ? "#fb923c" : C.border}`,
+                borderRadius: 9, padding:"8px 16px", cursor:"pointer",
+                fontSize:13, fontWeight:800, letterSpacing:.3, transition:"all .15s",
+                boxShadow: active
+                  ? "0 4px 16px #f9731650, inset 0 1px 0 #ffffff30"
+                  : "0 2px 6px #00000050, inset 0 1px 0 #ffffff08",
+                transform: active ? "translateY(-1px)" : "translateY(0)",
+                whiteSpace:"nowrap", flexShrink:0,
+              }}>{t.label}</button>
+            );
+          })}
+        </nav>
+        <div style={{ display:"flex", alignItems:"center", gap:10, flexShrink:0 }}>
+          {ud && (
+            <span style={{ background:ud.bg, color:ud.text, border:`1px solid ${ud.color}`,
+              borderRadius:8, padding:"5px 12px", fontSize:12, fontWeight:800,
+              letterSpacing:.5, boxShadow:`0 0 10px ${ud.color}30` }}>
+              {ud.label}
+            </span>
+          )}
+          <button onClick={()=>setConfirmSwitch(true)}
+            style={{ background:C.bg2, color:C.textMuted, border:`1px solid ${C.border}`,
+              borderRadius:8, padding:"5px 12px", fontSize:11, fontWeight:700,
+              cursor:"pointer", letterSpacing:.3 }}>
+            Switch Unit
+          </button>
+        </div>
+      </div>
+ 
+      <div style={{ display:tab==="today"    ?"block":"none" }}>
+        <TodayTab roster={roster} stations={stations} dayState={todayState}
+          onChange={handleTodayChange} anchor={anchor} duties={duties} thresholds={thresholds}
+          rotations={rotations}/>
+      </div>
+      <div style={{ display:tab==="planner"  ?"block":"none" }}>
+        <PlannerTab roster={roster} stations={stations}
+          plannerDays={plannerDays} setPlannerDays={handlePlannerChange}
+          anchor={anchor} setAnchor={handleAnchorChange}
+          duties={duties} thresholds={thresholds} rotations={rotations}/>
+      </div>
+      <div style={{ display:tab==="rotations"?"block":"none" }}>
+        <RotationsTab roster={roster} rotations={rotations} setRotations={handleRotationsChange}/>
+      </div>
+      <div style={{ display:tab==="roster"   ?"block":"none" }}>
+        <RosterTab roster={roster} setRoster={handleRosterChange}/>
+      </div>
+      <div style={{ display:tab==="stations" ?"block":"none" }}>
+        <StationsTab stations={stations} setStations={handleStationsChange}/>
+      </div>
+      <div style={{ display:tab==="settings" ?"block":"none" }}>
+        <SettingsTab thresholds={thresholds} setThresholds={handleThresholdsChange}
+          duties={duties} setDuties={handleDutiesChange}/>
+      </div>
+ 
+      {confirmSwitch && (
+        <Modal title="Switch Unit?" onClose={()=>setConfirmSwitch(false)} width={380}>
+          <p style={{ margin:"0 0 6px", color:C.textSub, lineHeight:1.6, fontSize:14 }}>
+            Your work is saved. Switching units takes you back to the unit selector —
+            {ud && <span style={{ color:ud.text, fontWeight:700 }}> {ud.label}'s </span>}
+            data stays exactly as you left it.
+          </p>
+          <p style={{ margin:"0 0 18px", color:C.textMuted, fontSize:12 }}>
+            Come back any time and pick {ud?.label} again to pick up where you left off.
+          </p>
+          <div style={{ display:"flex", gap:10, justifyContent:"flex-end" }}>
+            <Btn onClick={()=>setConfirmSwitch(false)} variant="ghost">Stay Here</Btn>
+            <Btn onClick={onSwitchUnit} variant="primary">Go to Unit Selector</Btn>
+          </div>
+        </Modal>
+      )}
+    </div>
+  );
+}
+ 
+ 
+const root = ReactDOM.createRoot(document.getElementById('root'));
+root.render(<App/>);
+</script>
+</body>
+</html>
